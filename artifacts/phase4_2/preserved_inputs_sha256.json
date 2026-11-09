@@ -1,0 +1,62 @@
+{
+  "artifacts/phase3/morphology_features.csv": {
+    "sha256": "502b152063b00d99e8318e8f308f4c70e6a2f07495bc7492d20e7ad4bbec3167"
+  },
+  "artifacts/phase2/split_manifest.csv": {
+    "sha256": "091f8d6760b7e21222d45bc1c3aba8252d5c6aeadcebbfc9f357f39b2777e320"
+  },
+  "data/manifests/dataset_manifest.csv": {
+    "sha256": "0e65ba9ba537022e474d77139f4f18eb56739b0326ef11b75fcc2c89f417cdef"
+  },
+  "artifacts/phase4/phase4_report.json": {
+    "sha256": "32abbe0696c450bd9cc5d366020e3b496514469015c3f14f45c7f2934f9ce51c"
+  },
+  "artifacts/phase4/phase4_report.md": {
+    "sha256": "fb29ab31e90414d47cf554a3d37b8f916a5f928ec4cff22694f44e9d686fa578"
+  },
+  "artifacts/phase4/metrics/ml_results.json": {
+    "sha256": "d7cb5e2641094fa9ea79cc9feee2779feb9c54310e752bd89f8f31b47b3b94d9"
+  },
+  "artifacts/phase4/audit/duplicate_check_report.json": {
+    "sha256": "d579e51eb5ead671ad6e5a9922dd0c37d8c9969993b90bb4bce45a10173ec3d8"
+  },
+  "artifacts/phase4/audit/audit_results.json": {
+    "sha256": "fbe26d19624a43fd3fe58cb0f438a2044b8527fe768ff28c2cdb6c38f6e71b24"
+  },
+  "artifacts\\phase4\\models\\KNN_physical_calibrated.joblib": {
+    "sha256": "d350652cf9ee956c8ca6aa5f45fd617d0cb0d54e7b672492c6f8a7a6debe856e"
+  },
+  "artifacts\\phase4\\models\\KNN_physical_clean.joblib": {
+    "sha256": "516396b6685b1e2631cd9d6c5e119458e9590de27fbd95bd5f5c3e54beca583c"
+  },
+  "artifacts\\phase4\\models\\KNN_shape_and_pixel_size.joblib": {
+    "sha256": "079e25c927255481228733f95b77a36b647263db543c55b9c7e5bc525892f74b"
+  },
+  "artifacts\\phase4\\models\\KNN_shape_only.joblib": {
+    "sha256": "e9e53a360d4a66825fd476d717d34839fa7dff4eeeb8dcbd57351dfbad00b1fc"
+  },
+  "artifacts\\phase4\\models\\RandomForest_physical_calibrated.joblib": {
+    "sha256": "eb43c254e6d20b3e533d73ad97e14c3115b01faabcb1cd9f3517ad3de69f64a2"
+  },
+  "artifacts\\phase4\\models\\RandomForest_physical_clean.joblib": {
+    "sha256": "39edf58fe0b525d965b3c9d6a131d9f8f26a6931497265d0f7da1877d8ed5b22"
+  },
+  "artifacts\\phase4\\models\\RandomForest_shape_and_pixel_size.joblib": {
+    "sha256": "ab0bd0886712788c25d2a0555a436729e5c742fc4ad8af517f3303fec3661d1c"
+  },
+  "artifacts\\phase4\\models\\RandomForest_shape_only.joblib": {
+    "sha256": "668ce89a33f6b7cf3c85894b19fa1555dc46b83a9aefff1c71ecb2f46db6db11"
+  },
+  "artifacts\\phase4\\models\\SVM_physical_calibrated.joblib": {
+    "sha256": "2a36ca5c7241643b0ef544650b09361b8379a65c7fa185a254fab38ab4e2690a"
+  },
+  "artifacts\\phase4\\models\\SVM_physical_clean.joblib": {
+    "sha256": "a1c1a4a7255c368079b547f5adc140de11a62c30f9289f2affb9855505bc95f9"
+  },
+  "artifacts\\phase4\\models\\SVM_shape_and_pixel_size.joblib": {
+    "sha256": "cbdaac04dd2f59b16f6311a4d393f7734729fe4488fc8f140abdfbdca8531afd"
+  },
+  "artifacts\\phase4\\models\\SVM_shape_only.joblib": {
+    "sha256": "d12e39d8d5cbb94cba0dbfddd02bdd1f9b7e12c302e50d99d1bb4ac650a023e3"
+  }
+}

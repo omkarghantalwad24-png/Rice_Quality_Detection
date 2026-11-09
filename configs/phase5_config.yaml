@@ -1,0 +1,253 @@
+version: '1.0'
+frozen_at: '2026-10-19T21:07:51.580254'
+paths:
+  group_assignment_csv: artifacts/phase4_2/group_assignment.csv
+  split_manifest_csv: artifacts/phase2/split_manifest.csv
+  morphology_csv: artifacts/phase3/morphology_features.csv
+  cnn_crops_dir: artifacts/phase2/cnn_crops
+  split_lock_json: artifacts/phase5/stage3/split_lock/phase5_split_lock.json
+  split_lock_manifest_csv: artifacts/phase5/stage3/split_lock/phase5_split_manifest.csv
+  embeddings_dir: artifacts/phase5/stage3/embeddings
+  embedding_manifest_csv: artifacts/phase5/stage3/embeddings/embedding_manifest.csv
+  embedding_metadata_json: artifacts/phase5/stage3/embeddings/embedding_metadata.json
+  eval_sets_dir: artifacts/phase5/stage3/split_lock/eval_sets
+  output_dir: artifacts/phase5
+  models_dir: artifacts/phase5/models
+  metrics_dir: artifacts/phase5/metrics
+  predictions_dir: artifacts/phase5/predictions
+  failures_dir: artifacts/phase5/failures
+  reports_dir: artifacts/phase5/reports
+  phase4_2_models_dir: artifacts/phase4_2/models
+  phase4_2_results_json: artifacts/phase4_2/metrics/phase4_2_results.json
+split_lock:
+  source_sha256: f0e825a18a23569cad777ccd76c34710951bf040ed4c427489be9d02e02b5bb1
+  total_images: 1000
+  total_groups: 939
+  split_counts:
+    train: 700
+    val: 150
+    test: 150
+  class_counts_per_split:
+    train:
+      Basmati: 350
+      Kolam: 350
+    val:
+      Basmati: 75
+      Kolam: 75
+    test:
+      Basmati: 75
+      Kolam: 75
+evaluation_sets:
+  E1_ALL:
+    description: All primary-test images with a valid crop
+    n: 150
+    require_calibration: false
+    require_accepted_segmentation: false
+  E2_CAL:
+    description: "Primary set \xE2\u20AC\u201D calibration_status == valid"
+    n: 136
+    require_calibration: true
+    require_accepted_segmentation: false
+    is_primary: true
+  E3_CLEAN:
+    description: "Secondary \xE2\u20AC\u201D calibrated + accepted segmentation"
+    n: 133
+    require_calibration: true
+    require_accepted_segmentation: true
+  S_A:
+    description: E1 minus tier-(a) cross-split uncertain pairs
+    n: 150
+    require_calibration: false
+feature_sets:
+  shape_only:
+    columns:
+    - aspect_ratio
+    - circularity
+    - solidity
+    - extent
+    - oriented_extent
+    require_calibration: false
+  physical_calibrated:
+    columns:
+    - major_axis_mm
+    - minor_axis_mm
+    - area_mm2
+    - perimeter_mm
+    - equivalent_diameter_mm
+    - aspect_ratio
+    - circularity
+    - solidity
+    - oriented_extent
+    require_calibration: true
+f1_traditional:
+  action: rescore
+  models_dir: artifacts/phase4_2/models
+  feature_sets:
+  - shape_only
+  - shape_and_pixel_size
+  - physical_calibrated
+  - physical_clean
+  classifiers:
+  - KNN
+  - SVM
+  - RandomForest
+f2a_probe:
+  input: l2_normalized_embeddings
+  embedding_dim: 2048
+  model: LogisticRegression
+  hyperparameters:
+    C:
+    - 0.01
+    - 0.1
+    - 1.0
+    - 10.0
+    penalty: l2
+    solver: lbfgs
+    max_iter: 2000
+    multi_class: auto
+  selection_metric: balanced_accuracy
+  selection_split: val
+  tie_breaking: simpler_model
+  seeds:
+  - 42
+  - 43
+  - 44
+  primary_seed: 42
+f2b_finetune:
+  backbone: resnet50
+  weights: IMAGENET1K_V2
+  unfreeze_layers:
+  - layer4
+  head: linear_2way
+  optimizer:
+    type: AdamW
+    lr: 0.0001
+    weight_decay: 0.0001
+  scheduler:
+    type: CosineAnnealingLR
+    T_max: 12
+  label_smoothing: 0.05
+  batch_size: 32
+  max_epochs: 12
+  early_stopping:
+    patience: 3
+    metric: balanced_accuracy
+    mode: max
+  augmentation:
+    enabled: true
+    augmentor: Phase5QualityAwareAugmentor
+    seed: 42
+  time_box_seconds: 14400
+  seeds:
+  - 42
+  - 43
+  - 44
+  primary_seed: 42
+  selection_metric: balanced_accuracy
+  selection_split: val
+f2_selection:
+  metric: balanced_accuracy
+  split: val
+  tie_winner: f2a
+f3_hybrid:
+  primary:
+    name: hybrid_calibrated
+    embedding_input: l2_normalized_embeddings
+    morphology_features: physical_calibrated
+    scaler: StandardScaler
+    scaler_fit_split: train
+    model: LogisticRegression
+    hyperparameters:
+      C:
+      - 0.01
+      - 0.1
+      - 1.0
+      - 10.0
+      penalty: l2
+      solver: lbfgs
+      max_iter: 2000
+    selection_metric: balanced_accuracy
+    selection_split: val
+    seeds:
+    - 42
+    - 43
+    - 44
+    primary_seed: 42
+    eval_set: E2_CAL
+  shape_variant:
+    name: hybrid_shape
+    embedding_input: l2_normalized_embeddings
+    morphology_features: shape_only
+    scaler: StandardScaler
+    scaler_fit_split: train
+    model: LogisticRegression
+    hyperparameters:
+      C:
+      - 0.01
+      - 0.1
+      - 1.0
+      - 10.0
+      penalty: l2
+      solver: lbfgs
+      max_iter: 2000
+    selection_metric: balanced_accuracy
+    selection_split: val
+    seeds:
+    - 42
+    - 43
+    - 44
+    primary_seed: 42
+    eval_set: E1_ALL
+  mlp_exploratory:
+    name: hybrid_mlp
+    embedding_input: l2_normalized_embeddings
+    morphology_features: physical_calibrated
+    scaler: StandardScaler
+    scaler_fit_split: train
+    model: MLPClassifier
+    hyperparameters:
+      hidden_layer_sizes:
+      - - 64
+      - - 128
+      activation: relu
+      solver: adam
+      max_iter: 500
+      early_stopping: true
+      validation_fraction: 0.15
+      n_iter_no_change: 10
+      learning_rate_init: 0.001
+    selection_metric: balanced_accuracy
+    selection_split: val
+    seeds:
+    - 42
+    - 43
+    - 44
+    primary_seed: 42
+    status: exploratory
+training:
+  random_seed: 42
+  torch_threads: 8
+  deterministic_algorithms: true
+  class_names:
+  - Basmati
+  - Kolam
+  class_to_idx:
+    Basmati: 0
+    Kolam: 1
+  decision_threshold: 0.5
+latency:
+  provisional_budget_ms_p95: 300
+  warm_up_iterations: 10
+  timed_iterations: 100
+  batch_sizes:
+  - 1
+  - 8
+  thread_count: 8
+preserved_inputs:
+- artifacts/phase2/split_manifest.csv
+- artifacts/phase3/morphology_features.csv
+- artifacts/phase4_2/group_assignment.csv
+- artifacts/phase4_2/metrics/phase4_2_results.json
+- artifacts/phase4_2/grouping_report.json
+- artifacts/phase5/stage3/split_lock/phase5_split_lock.json
+- artifacts/phase5/stage3/embeddings/embedding_metadata.json

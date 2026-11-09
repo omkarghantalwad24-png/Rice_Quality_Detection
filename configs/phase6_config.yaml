@@ -1,0 +1,69 @@
+# DhanyaDrishti AI — Phase 6 Configuration
+# Batch-Level Rice Variety Identification & Morphological Length Consistency Analysis
+
+version: "2.2"
+phase: "6.1"
+
+# Development reference image
+reference_image_path: "Dataset/WhatsApp Image 2026-09-22 at 10.55.52 PM.jpeg"
+
+# Preprocessing settings
+preprocessing:
+  enable_clahe: true
+  clahe_clip_limit: 2.0
+  clahe_tile_grid_size: [8, 8]
+  gaussian_blur_ksize: 5
+  gaussian_blur_sigma: 0.0
+
+# Scale calibration & reference object settings
+# Note: Physical diameter is NOT defaulted to 21.93 mm; user confirmation is required.
+calibration:
+  enable_coin_detection: true
+  min_coin_area_px: 15000
+  min_coin_circularity: 0.75
+  coin_mask_margin_factor: 1.15
+  reference_diameter_mm: null  # Must be explicitly provided by user for physical mm conversion
+
+# Adaptive binarization settings
+binarization:
+  method: "otsu"  # "otsu" or "adaptive"
+  morph_open_ksize: 3
+  border_margin_px: 15
+
+# Watershed touching-grain separation settings
+watershed:
+  enable_watershed: true
+  dist_transform_type: "DIST_L2"
+  dist_transform_mask_size: 5
+  peak_threshold_rel: 0.38  # Relative peak threshold on distance map: peaks > 0.38 * max(dist)
+  bg_dilate_iterations: 2
+
+# Candidate filtering & rejection taxonomy thresholds
+# Configured for standard/mobile resolutions (e.g. ~647x942 to ~1600x1200)
+grain_filtering:
+  min_area_px: 300            # Below this: REJECT_TOO_SMALL
+  max_area_px: 10000          # Above this: REJECT_TOO_LARGE
+  min_solidity: 0.78          # Below this: REJECT_LOW_SOLIDITY
+  min_aspect_ratio: 1.40      # Below this: REJECT_LOW_ASPECT_RATIO
+  border_margin_px: 6         # Within this border: REJECT_BORDER_TOUCHING
+
+# Visualization & overlay styling
+visualization:
+  overlay_alpha: 0.55
+  contour_thickness: 2
+  box_thickness: 1
+  font_scale: 0.42
+  font_thickness: 1
+  colors:
+    accepted: [0, 215, 0]        # Bright Green (BGR)
+    rejected: [0, 140, 255]      # Orange (BGR)
+    coin: [255, 200, 0]          # Cyan/Sky Blue (BGR)
+    text: [255, 255, 255]        # White (BGR)
+    text_bg: [20, 20, 20]        # Dark Gray (BGR)
+
+# Output directories
+output_paths:
+  m6_1_dir: "artifacts/phase6/m6_1_outputs"
+  overlay_filename: "m6_1_segmentation_overlay.png"
+  audit_log_filename: "m6_1_candidate_audit_log.csv"
+

@@ -1,0 +1,92 @@
+# DhanyaDrishti AI — Phase 2 Configuration
+
+dataset:
+  dataset_root: "Dataset"
+  manifest_path: "data/manifests/dataset_manifest.csv"
+  class_folders:
+    Basmati: "Basmati"
+    Kolam: "Kolam"
+
+calibration:
+  # Verified physical diameter of standard ₹1 coin (2011-2019 Ferritic Stainless Steel series) in mm.
+  # Can be reconfigured if a different coin series (e.g., 2019 20.0mm series) is verified.
+  verified_coin_diameter_mm: 21.93
+  require_verification: true
+  min_coin_diameter_px: 500
+  max_coin_diameter_px: 1200
+  coin_margin_factor: 1.30  # Safety exclusion margin around coin radius
+
+segmentation:
+  # Downscale factor for rapid circle search
+  search_scale: 0.25
+  # Thresholding parameters
+  gaussian_blur_kernel: 7
+  min_grain_area_px: 1500
+  max_grain_area_px: 60000
+  border_margin_px: 80
+  crop_padding_ratio: 0.20  # 20% padding around bounding box
+
+quality:
+  # Blur threshold via Laplacian variance (dataset median ~980, minimum ~89)
+  min_laplacian_variance: 200.0
+  # Contrast checks (dataset mean ~32.0, minimum ~22.7)
+  min_contrast_std: 25.0
+  max_saturation_ratio: 0.005
+
+cnn_preprocessing:
+  target_size: [224, 224]
+  model_weights: "ResNet50_Weights.IMAGENET1K_V2"
+  mean: [0.485, 0.456, 0.406]
+  std: [0.229, 0.224, 0.225]
+  interpolation: "bilinear"
+
+splitting:
+  random_seed: 42
+  train_ratio: 0.70
+  val_ratio: 0.15
+  test_ratio: 0.15
+  stratified: true
+
+augmentation:
+  random_seed: 42
+  # Multi-angle rotation configuration
+  rotation:
+    enabled: true
+    mode: "combined"  # 'fixed', 'random', 'perturbed_fixed', 'combined'
+    fixed_angles: [0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0]
+    perturbation_range_deg: 5.0
+    random_rotation_range_deg: [0.0, 360.0]
+    prob_fixed_angle: 0.50
+  # Spatial transforms
+  spatial:
+    horizontal_flip: true
+    vertical_flip: true
+    max_translation_ratio: 0.05
+    max_scale_ratio: 0.05
+  # Quality-aware photometric variations
+  photometric:
+    brightness_jitter: 0.10
+    contrast_jitter: 0.10
+    gamma_range: [0.90, 1.10]
+    white_balance_jitter: 0.05
+    gaussian_blur_prob: 0.15
+    sensor_noise_prob: 0.15
+    sensor_noise_sigma: 3.0
+    jpeg_compression_prob: 0.15
+    jpeg_quality_range: [85, 95]
+
+outputs:
+  output_dir: "artifacts/phase2"
+  manifest_path: "artifacts/phase2/manifest.csv"
+  split_manifest_path: "artifacts/phase2/split_manifest.csv"
+  masks_dir: "artifacts/phase2/masks"
+  crops_dir: "artifacts/phase2/crops"
+  overlays_dir: "artifacts/phase2/overlays"
+  cnn_crops_dir: "artifacts/phase2/cnn_crops"
+  augmentation_examples_dir: "artifacts/phase2/augmentation_examples"
+  rotation_gallery_dir: "artifacts/phase2/rotation_gallery"
+  json_report_path: "artifacts/phase2/reports/phase2_preprocessing_report.json"
+  md_report_path: "artifacts/phase2/reports/phase2_preprocessing_report.md"
+  rotation_report_path: "artifacts/phase2/reports/phase2_rotation_augmentation_report.md"
+  gallery_sample_size_per_class: 5
+

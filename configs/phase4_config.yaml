@@ -1,0 +1,136 @@
+# DhanyaDrishti AI — Phase 4 Configuration
+# EDA + Traditional ML Baselines
+
+paths:
+  features_csv: "artifacts/phase3/morphology_features.csv"
+  output_dir: "artifacts/phase4"
+  eda_plots_dir: "artifacts/phase4/eda_plots"
+  models_dir: "artifacts/phase4/models"
+  metrics_dir: "artifacts/phase4/metrics"
+
+# Feature groups for ML
+features:
+  # Dimensionless shape descriptors available for ALL 1000 images (no calibration required)
+  pixel_shape_features:
+    - aspect_ratio
+    - circularity
+    - solidity
+    - extent
+    - oriented_extent
+  # Pixel-scale size features (relative scale within a session is valid; not in mm)
+  pixel_size_features:
+    - area_px
+    - perimeter_px
+    - major_axis_px
+    - minor_axis_px
+    - equivalent_diameter_px
+  # Physical mm features — only for calibration_status == valid (N=918)
+  physical_features:
+    - major_axis_mm
+    - minor_axis_mm
+    - area_mm2
+    - perimeter_mm
+    - equivalent_diameter_mm
+    - aspect_ratio
+    - circularity
+    - solidity
+    - oriented_extent
+
+# Feature sets to evaluate
+feature_sets:
+  shape_only:
+    description: "Dimensionless shape features only (N=1000, no calibration needed)"
+    columns:
+      - aspect_ratio
+      - circularity
+      - solidity
+      - extent
+      - oriented_extent
+    require_calibration: false
+    require_accepted_segmentation: false
+
+  shape_and_pixel_size:
+    description: "Shape + pixel-scale size features (N=1000)"
+    columns:
+      - aspect_ratio
+      - circularity
+      - solidity
+      - extent
+      - oriented_extent
+      - area_px
+      - perimeter_px
+      - major_axis_px
+      - minor_axis_px
+      - equivalent_diameter_px
+    require_calibration: false
+    require_accepted_segmentation: false
+
+  physical_calibrated:
+    description: "Physical mm features for calibrated images only (N=918)"
+    columns:
+      - major_axis_mm
+      - minor_axis_mm
+      - area_mm2
+      - perimeter_mm
+      - equivalent_diameter_mm
+      - aspect_ratio
+      - circularity
+      - solidity
+      - oriented_extent
+    require_calibration: true
+    require_accepted_segmentation: false
+
+  physical_clean:
+    description: "Physical mm features, calibrated + accepted segmentation only (N=895)"
+    columns:
+      - major_axis_mm
+      - minor_axis_mm
+      - area_mm2
+      - perimeter_mm
+      - equivalent_diameter_mm
+      - aspect_ratio
+      - circularity
+      - solidity
+      - oriented_extent
+    require_calibration: true
+    require_accepted_segmentation: true
+
+# Models
+models:
+  knn:
+    n_neighbors: [3, 5, 7, 11, 15]
+    weights: ["uniform", "distance"]
+    metric: ["euclidean", "manhattan"]
+    random_state: 42
+
+  svm:
+    C: [0.1, 1.0, 10.0, 100.0]
+    kernel: ["rbf", "linear"]
+    gamma: ["scale", "auto"]
+    probability: true
+    random_state: 42
+
+  random_forest:
+    n_estimators: [100, 200, 300]
+    max_depth: [null, 5, 10, 20]
+    min_samples_split: [2, 5]
+    class_weight: ["balanced"]
+    random_state: 42
+
+# Cross-validation for hyperparameter tuning (on train split only)
+tuning:
+  cv_folds: 5
+  scoring: "balanced_accuracy"
+  n_jobs: -1
+  random_state: 42
+
+# EDA settings
+eda:
+  figure_dpi: 150
+  figure_format: "png"
+  palette_basmati: "#E8A838"   # golden
+  palette_kolam: "#4A9EBF"     # blue-teal
+  alpha: 0.72
+
+# Reproducibility
+random_seed: 42

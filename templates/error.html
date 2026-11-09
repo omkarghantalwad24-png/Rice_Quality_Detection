@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ code }} · DhanyaDrishti AI{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h1>{{ code }}</h1>
+  <p class="lede">{{ message }}</p>
+  <p><a class="button-link" href="{{ url_for('index') }}">Back to batches</a></p>
+</section>
+{% endblock %}

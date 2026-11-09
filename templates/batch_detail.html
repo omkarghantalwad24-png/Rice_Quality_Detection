@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% block title %}{{ detail.batch_id }} · DhanyaDrishti AI{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h1 class="mono">{{ detail.batch_id }}</h1>
+      <p class="muted">
+        {{ detail.manifest.input_metadata.filename }}
+        · analysed {{ detail.manifest.completion_timestamp[:19]|replace('T', ' ') }}
+        · {{ detail.manifest.total_duration_seconds|num(1) }} s
+      </p>
+    </div>
+    <span class="pill {{ 'ok' if detail.manifest.overall_status == 'COMPLETED' else 'warn' }}">
+      {{ detail.manifest.overall_status }}
+    </span>
+  </div>
+
+  <div class="metric-grid">
+    <div class="metric"><span class="metric-label">Candidates</span><span class="metric-value">{{ detail.candidate_counts.total_candidates }}</span></div>
+    <div class="metric"><span class="metric-label">Accepted grains</span><span class="metric-value">{{ detail.candidate_counts.accepted_grains }}</span></div>
+    <div class="metric"><span class="metric-label">Rejected</span><span class="metric-value">{{ detail.candidate_counts.rejected_candidates }}</span></div>
+    <div class="metric"><span class="metric-label">Measured</span><span class="metric-value">{{ detail.candidate_counts.measured_grains }}</span></div>
+    <div class="metric"><span class="metric-label">Review required</span><span class="metric-value">{{ detail.candidate_counts.review_required_grains }}</span></div>
+    <div class="metric"><span class="metric-label">Outliers (&gt;2.5σ)</span><span class="metric-value">{{ detail.candidate_counts.outlier_grains }}</span></div>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Length statistics</h2>
+  {% set pop_a = detail.population_statistics.population_a %}
+  {% set pop_b = detail.population_statistics.population_b %}
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>Population</th>
+        <th class="num">N</th>
+        <th class="num">Mean</th>
+        <th class="num">Median</th>
+        <th class="num">Std dev</th>
+        <th class="num">CV</th>
+        <th class="num">Min</th>
+        <th class="num">Max</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% if pop_a %}
+      <tr>
+        <td>All accepted grains</td>
+        <td class="num">{{ pop_a.n_total_accepted }}</td>
+        <td class="num">{{ pop_a.statistics.mean_px|num }}</td>
+        <td class="num">{{ pop_a.statistics.median_px|num }}</td>
+        <td class="num">{{ pop_a.statistics.std_px|num }}</td>
+        <td class="num">{{ pop_a.statistics.cv_percent|num }}%</td>
+        <td class="num">{{ pop_a.statistics.min_px|num }}</td>
+        <td class="num">{{ pop_a.statistics.max_px|num }}</td>
+      </tr>
+      {% endif %}
+      {% if pop_b %}
+      <tr>
+        <td>Measured only (sensitivity)</td>
+        <td class="num">{{ pop_b.n_included_in_stats }}</td>
+        <td class="num">{{ pop_b.statistics.mean_px|num }}</td>
+        <td class="num">{{ pop_b.statistics.median_px|num }}</td>
+        <td class="num">{{ pop_b.statistics.std_px|num }}</td>
+        <td class="num">{{ pop_b.statistics.cv_percent|num }}%</td>
+        <td class="num">{{ pop_b.statistics.min_px|num }}</td>
+        <td class="num">{{ pop_b.statistics.max_px|num }}</td>
+      </tr>
+      {% endif %}
+    </tbody>
+  </table>
+  <p class="muted small">Units: {{ pop_a.measurement_unit if pop_a else 'px' }} (pixel length unless calibrated).</p>
+</section>
+
+<section class="panel">
+  <h2>Governance statuses</h2>
+  <dl class="status-list">
+    <div><dt>Calibration</dt><dd><span class="pill warn">{{ detail.governance.calibration_status }}</span> physical units: {{ detail.governance.physical_units_available }}</dd></div>
+    <div><dt>Empirical validation</dt><dd><span class="pill pending">{{ detail.governance.empirical_validation_status }}</span></dd></div>
+    <div><dt>Categorization</dt><dd><span class="pill pending">{{ detail.governance.categorization_status }}</span> ({{ detail.governance.assigned_category_id }})</dd></div>
+    {% if detail.manifest.input_metadata.reference_diameter_mm %}
+    <div><dt>User reference diameter</dt><dd>{{ detail.manifest.input_metadata.reference_diameter_mm|num }} mm</dd></div>
+    {% else %}
+    <div><dt>Reference object</dt><dd>No user-confirmed diameter supplied; no coin diameter was assumed.</dd></div>
+    {% endif %}
+  </dl>
+</section>
+
+{% if detail.warnings %}
+<section class="panel">
+  <h2>Pipeline warnings</h2>
+  <ul class="plain-list">
+    {% for warning in detail.warnings %}<li>{{ warning }}</li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section class="panel">
+  <h2>Deliverables</h2>
+
+  <h3>Annotated images</h3>
+  <div class="gallery">
+    {% for a in detail.artifacts if a.group == 'Annotated images' %}
+      <figure>
+        <a href="{{ url_for('artifact', batch_id=detail.batch_id, relative_path=a.rel_path) }}">
+          <img src="{{ url_for('artifact', batch_id=detail.batch_id, relative_path=a.rel_path) }}"
+               alt="{{ a.name }}" loading="lazy">
+        </a>
+        <figcaption>{{ a.name }}<span class="muted"> · {{ a.size_kb }} KB</span></figcaption>
+      </figure>
+    {% endfor %}
+  </div>
+
+  <h3>Statistical charts</h3>
+  <div class="gallery">
+    {% for a in detail.artifacts if a.group == 'Statistical charts' %}
+      <figure>
+        <a href="{{ url_for('artifact', batch_id=detail.batch_id, relative_path=a.rel_path) }}">
+          <img src="{{ url_for('artifact', batch_id=detail.batch_id, relative_path=a.rel_path) }}"
+               alt="{{ a.name }}" loading="lazy">
+        </a>
+        <figcaption>{{ a.name }}</figcaption>
+      </figure>
+    {% endfor %}
+  </div>
+
+  <h3>Reports &amp; data</h3>
+  <ul class="file-list">
+    {% for a in detail.artifacts if a.group in ['Reports', 'Data exports'] %}
+      <li>
+        <a href="{{ url_for('artifact', batch_id=detail.batch_id, relative_path=a.rel_path) }}">{{ a.name }}</a>
+        <span class="muted small">{{ a.group }} · {{ a.size_kb }} KB</span>
+      </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endblock %}

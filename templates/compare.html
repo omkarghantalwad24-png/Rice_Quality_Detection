@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}Compare batches · DhanyaDrishti AI{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h1>Compare batch length statistics</h1>
+  <p class="lede">
+    Select two or more stored batches. Comparison is descriptive only: it reports
+    statistics and differences, never a rank, grade or defect judgement. Batches with
+    different measurement units are never combined.
+  </p>
+
+  <form method="get" action="{{ url_for('compare') }}">
+    <div class="checkbox-grid">
+      {% for s in summaries %}
+      <label class="checkbox">
+        <input type="checkbox" name="ids" value="{{ s.batch_id }}"
+               {{ 'checked' if s.batch_id in selected else '' }}>
+        <span>
+          <strong class="mono">{{ s.batch_id }}</strong>
+          <small class="muted">N={{ s.accepted_grains }} · {{ s.mean_px|num }} {{ s.measurement_unit }} · CV {{ s.cv_percent|num }}%</small>
+        </span>
+      </label>
+      {% endfor %}
+    </div>
+    {% if summaries %}
+    <button class="primary" type="submit">Compare selected batches</button>
+    {% else %}
+    <p class="empty">No batches available to compare.</p>
+    {% endif %}
+  </form>
+</section>
+
+{% if error %}
+<section class="panel alert">
+  <h2>Not comparable</h2>
+  <p>{{ error }}</p>
+</section>
+{% endif %}
+
+{% if result and result.rows %}
+<section class="panel">
+  <div class="panel-head">
+    <h2>Comparison</h2>
+    <span class="pill {{ 'ok' if result.comparison_status == 'COMPARABLE' else 'warn' }}">{{ result.comparison_status }}</span>
+  </div>
+
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>Batch</th>
+        <th class="num">N</th>
+        <th class="num">Mean</th>
+        <th class="num">Median</th>
+        <th class="num">Std dev</th>
+        <th class="num">CV</th>
+        <th class="num">Review</th>
+        <th class="num">Outliers</th>
+        <th>Calibration</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in result.rows %}
+      <tr>
+        <td><a class="mono" href="{{ url_for('batch_detail', batch_id=r.batch_id) }}">{{ r.batch_id }}</a></td>
+        <td class="num">{{ r.n_included }}</td>
+        <td class="num">{{ r.mean_px|num }} {{ r.measurement_unit }}</td>
+        <td class="num">{{ r.median_px|num }}</td>
+        <td class="num">{{ r.std_px|num }}</td>
+        <td class="num">{{ r.cv_percent|num }}%</td>
+        <td class="num">{{ r.review_required_grains }}</td>
+        <td class="num">{{ r.outlier_grains }}</td>
+        <td><span class="pill {{ 'warn' if r.calibration_status != 'CALIBRATED' else 'ok' }}">{{ r.calibration_status }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  {% if result.deltas %}
+  <h3>Differences vs baseline</h3>
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>Baseline</th>
+        <th>Batch</th>
+        <th class="num">Δ mean</th>
+        <th class="num">Δ median</th>
+        <th class="num">Δ std dev</th>
+        <th class="num">Δ CV</th>
+        <th class="num">Δ N</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for d in result.deltas %}
+      <tr>
+        <td class="mono">{{ d.baseline_batch_id }}</td>
+        <td class="mono">{{ d.batch_id }}</td>
+        <td class="num">{{ d.mean_px_delta|num }}</td>
+        <td class="num">{{ d.median_px_delta|num }}</td>
+        <td class="num">{{ d.std_px_delta|num }}</td>
+        <td class="num">{{ d.cv_percent_delta|num }}</td>
+        <td class="num">{{ d.n_delta }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  <h3>Governance notes</h3>
+  <ul class="plain-list">
+    {% for note in result.governance_notes %}<li>{{ note }}</li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,28 @@
+# DhanyaDrishti AI — verified dependency set (Python 3.11.8, CPU-only)
+# Versions below are the ones the Phase 6.7 verification ran against.
+
+# Core numerics / imaging
+numpy==2.3.3
+pandas==2.3.2
+opencv-python==4.12.0.88
+scipy==1.16.3
+scikit-learn==1.7.2
+PyYAML==6.0.3
+
+# Reporting, charts, interactive inspector
+matplotlib==3.10.6
+plotly==6.3.0
+Jinja2==3.1.6
+
+# Local web interface
+Flask==3.1.2
+
+# Experimental variety classifier only (optional; safe to omit)
+# The classifier is disabled by default and the pipeline never imports it.
+torch==2.9.0
+torchvision==0.24.0
+
+# Test harness
+pytest==9.1.1
+
+# Note: the PDF report is produced with Matplotlib; reportlab and fpdf2 are not used.

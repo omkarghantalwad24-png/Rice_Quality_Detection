@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Batches · DhanyaDrishti AI{% endblock %}
+
+{% block content %}
+<section class="panel">
+  <h1>Analyse a rice batch photograph</h1>
+  <p class="lede">
+    Upload a single overhead photograph of a spread rice sample. The pipeline segments
+    individual grains, measures morphology, computes length statistics and generates the
+    full Phase 6.1–6.6 report set.
+  </p>
+
+  <form class="upload-form" method="post" action="{{ url_for('analyze') }}" enctype="multipart/form-data">
+    <div class="field">
+      <label for="image">Batch photograph</label>
+      <input id="image" name="image" type="file" required
+             accept=".jpg,.jpeg,.png,.bmp,.tif,.tiff">
+      <small>JPEG, PNG, BMP or TIFF · up to {{ max_upload_mb }} MiB</small>
+    </div>
+
+    <div class="field-row">
+      <div class="field">
+        <label for="reference_diameter_mm">Reference coin diameter (mm)</label>
+        <input id="reference_diameter_mm" name="reference_diameter_mm" type="number"
+               step="0.01" min="0.01" placeholder="optional">
+        <small>Leave empty to keep strict pixel units (calibration stays UNCERTAIN).</small>
+      </div>
+
+      <div class="field">
+        <label for="batch_id">Batch identifier</label>
+        <input id="batch_id" name="batch_id" type="text" pattern="[A-Za-z0-9_\-]+"
+               placeholder="auto-generated">
+        <small>Letters, digits, underscore or hyphen.</small>
+      </div>
+    </div>
+
+    <button class="primary" type="submit">Run batch analysis</button>
+  </form>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Stored batches</h2>
+    <span class="muted">{{ summaries|length }} batch{{ '' if summaries|length == 1 else 'es' }}</span>
+  </div>
+
+  {% if summaries %}
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>Batch</th>
+        <th>Captured</th>
+        <th class="num">Grains</th>
+        <th class="num">Rejected</th>
+        <th class="num">Mean length</th>
+        <th class="num">CV</th>
+        <th>Calibration</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for s in summaries %}
+      <tr>
+        <td><a class="mono" href="{{ url_for('batch_detail', batch_id=s.batch_id) }}">{{ s.batch_id }}</a></td>
+        <td class="muted">{{ s.created_at[:19]|replace('T', ' ') }}</td>
+        <td class="num">{{ s.accepted_grains }}</td>
+        <td class="num">{{ s.rejected_candidates }}</td>
+        <td class="num">{{ s.mean_px|num }} {{ s.measurement_unit }}</td>
+        <td class="num">{{ s.cv_percent|num }}%</td>
+        <td><span class="pill {{ 'warn' if s.calibration_status != 'CALIBRATED' else 'ok' }}">{{ s.calibration_status }}</span></td>
+        <td>
+          <span class="pill {{ 'ok' if s.overall_status == 'COMPLETED' else 'warn' }}">{{ s.overall_status }}</span>
+          <span class="pill pending">{{ s.categorization_status }}</span>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted small">
+    Compare two or more batches side by side on the <a href="{{ url_for('compare') }}">comparison page</a>.
+  </p>
+  {% else %}
+  <p class="empty">No batches analysed yet. Upload a photograph above to create the first batch.</p>
+  {% endif %}
+</section>
+{% endblock %}

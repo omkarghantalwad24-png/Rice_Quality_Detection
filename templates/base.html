@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}DhanyaDrishti AI{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('index') }}">
+      <span class="brand-mark">DD</span>
+      <span class="brand-text">
+        <strong>DhanyaDrishti AI</strong>
+        <small>Rice grain morphology &amp; batch length consistency</small>
+      </span>
+    </a>
+    <nav class="topnav">
+      <a href="{{ url_for('index') }}">Batches</a>
+      <a href="{{ url_for('compare') }}">Compare</a>
+      <a href="{{ url_for('api_batches') }}">JSON API</a>
+      <a href="{{ url_for('health') }}">Health</a>
+    </nav>
+  </header>
+
+  <main class="page">
+    <aside class="governance-note" role="note">
+      <span class="tag">Scientific governance</span>
+      <p>{{ governance_banner }}</p>
+    </aside>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <ul class="flashes">
+          {% for category, message in messages %}
+            <li class="flash {{ category }}">{{ message }}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    {% endwith %}
+
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="footer">
+    Phase 6.7 · file-based storage (no database) · pixel measurements unless a
+    reference diameter is supplied · <code>{{ store_root }}</code>
+  </footer>
+</body>
+</html>

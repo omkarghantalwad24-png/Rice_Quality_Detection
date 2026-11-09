@@ -1,0 +1,92 @@
+# DhanyaDrishti AI — Phase 4.2 Configuration
+# Group-aware sensitivity evaluation (near-duplicate / temporal-burst leakage)
+#
+# Rules:
+# - Read-only with respect to Phase 2/3/4 artifacts; all new outputs go to artifacts/phase4_2/.
+# - Grouping thresholds were pre-registered in artifacts/phase4_2/PLAN.md BEFORE any model was (re)trained.
+# - No test/validation information is used in grouping or assignment.
+
+paths:
+  features_csv: "artifacts/phase3/morphology_features.csv"
+  split_manifest_csv: "artifacts/phase2/split_manifest.csv"
+  original_results_json: "artifacts/phase4/metrics/ml_results.json"
+  output_dir: "artifacts/phase4_2"
+  # Secondary robustness run gets output_dir = <output_dir>/robustness_iou070
+
+grouping:
+  # dhash Hamming threshold for "near-identical scene" edges
+  hamming_max: 2
+  # A Hamming-0 pair is ALWAYS grouped (visually identical frames).
+  primary:
+    name: "primary_iou080"
+    grain_iou_threshold: 0.80   # same-grain edge (with hamming <= hamming_max)
+  robustness:
+    name: "robustness_iou070"
+    grain_iou_threshold: 0.70   # stricter grouping incl. the uncertain band
+  # Uncertain cases (documented, NOT grouped in either run):
+  #   (a) hamming <= hamming_max and 0.70 <= grain IoU < 0.80
+  #   (b) adjacent capture windows (|delta id| <= 2) with IoU >= 0.80 but hamming > hamming_max
+  uncertain_band_lo: 0.70
+  uncertain_band_hi: 0.80
+  temporal_delta_id: 2
+  grain_signature_size: 64     # 64x64 aligned bounding-box crop of the Phase 2 mask (audit-identical)
+
+# New group-stratified split: whole groups assigned per class by seeded proportional draw.
+split_assignment:
+  random_seed: 42
+  # Targets are IMAGE counts per class (original design: 350/75/75 per class).
+  targets_per_class:
+    train: 350
+    val: 75
+    test: 75
+
+# Validity criteria — a configuration is "not fairly evaluable" if any fails.
+# (Pre-registered; same criteria apply to both runs.)
+validity_criteria:
+  min_eligible_per_class_in_val: 10
+  min_eligible_per_class_in_test: 10
+  min_eligible_per_class_in_train: 5   # GridSearchCV cv=5 needs >= 5 per class per training
+  min_eligible_total_in_train: 50
+
+# Feature sets: IDENTICAL to configs/phase4_config.yaml (copy, no changes).
+feature_sets:
+  shape_only:
+    description: "Dimensionless shape features only (N=1000)"
+    columns: [aspect_ratio, circularity, solidity, extent, oriented_extent]
+    require_calibration: false
+    require_accepted_segmentation: false
+  shape_and_pixel_size:
+    description: "Shape + pixel-scale size features (N=1000)"
+    columns: [aspect_ratio, circularity, solidity, extent, oriented_extent,
+              area_px, perimeter_px, major_axis_px, minor_axis_px, equivalent_diameter_px]
+    require_calibration: false
+    require_accepted_segmentation: false
+  physical_calibrated:
+    description: "Physical mm features, calibrated only (N=918)"
+    columns: [major_axis_mm, minor_axis_mm, area_mm2, perimeter_mm, equivalent_diameter_mm,
+              aspect_ratio, circularity, solidity, oriented_extent]
+    require_calibration: true
+    require_accepted_segmentation: false
+  physical_clean:
+    description: "Physical mm, calibrated + accepted segmentation only (N=895)"
+    columns: [major_axis_mm, minor_axis_mm, area_mm2, perimeter_mm, equivalent_diameter_mm,
+              aspect_ratio, circularity, solidity, oriented_extent]
+    require_calibration: true
+    require_accepted_segmentation: true
+
+# Tuning: IDENTICAL grids to configs/phase4_config.yaml / src/models/traditional.py
+tuning:
+  cv_folds: 5
+  n_jobs: -1
+
+preserved_inputs:
+  - "artifacts/phase3/morphology_features.csv"
+  - "artifacts/phase2/split_manifest.csv"
+  - "data/manifests/dataset_manifest.csv"
+  - "artifacts/phase4/phase4_report.json"
+  - "artifacts/phase4/phase4_report.md"
+  - "artifacts/phase4/metrics/ml_results.json"
+  - "artifacts/phase4/audit/duplicate_check_report.json"
+  - "artifacts/phase4/audit/audit_results.json"
+
+random_seed: 42

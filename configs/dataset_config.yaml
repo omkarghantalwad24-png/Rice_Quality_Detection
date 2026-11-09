@@ -1,0 +1,21 @@
+# DhanyaDrishti AI - Dataset Configuration
+dataset:
+  dataset_root: "Dataset"
+  class_folders:
+    Basmati: "Basmati"
+    Kolam: "Kolam"
+  supported_formats:
+    - ".jpg"
+    - ".jpeg"
+    - ".png"
+    - ".bmp"
+    - ".tiff"
+    - ".webp"
+
+audit:
+  manifest_path: "data/manifests/dataset_manifest.csv"
+  json_report_path: "artifacts/reports/dataset_audit_report.json"
+  md_report_path: "artifacts/reports/dataset_audit_report.md"
+  default_batches:
+    Basmati: "batch_basmati_01"
+    Kolam: "batch_kolam_01"

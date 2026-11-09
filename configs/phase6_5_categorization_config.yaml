@@ -1,0 +1,131 @@
+# DhanyaDrishti AI — Phase 6.5 Configuration
+# Batch Quality Categorization & Export Engine
+#
+# CRITICAL GOVERNANCE NOTICE:
+# This system analyzes grain morphology and within-batch length consistency.
+# It is NOT a certified commercial rice grading system.
+#
+# In strict accordance with the approved Phase 6 Plan (Version 2.2), no arbitrary
+# commercial quality grading or consistency thresholds are pre-asserted.
+# Operational categorization remains in status 'CATEGORIZATION_PENDING' until
+# specific threshold values are formally authorized by the user.
+
+version: "1.0.0"
+milestone: "6.5"
+configuration_status: "PENDING_APPROVAL"  # Set to "APPROVED" only when user explicitly confirms thresholds
+
+# ------------------------------------------------------------------------------
+# Sample Size & Validation Requirements
+# ------------------------------------------------------------------------------
+sample_requirements:
+  min_batch_sample_size: 30
+  require_valid_calibration_for_physical_units: true
+  allow_pixel_only_categorization: true
+
+# ------------------------------------------------------------------------------
+# Candidate Threshold Definitions (Awaiting Formal User Approval)
+# ------------------------------------------------------------------------------
+# These thresholds are documented for review and will NOT be applied unless
+# configuration_status is changed to "APPROVED".
+candidate_thresholds:
+  cv_consistent_max:
+    name: "Consistent Length Distribution CV Threshold"
+    metric: "cv_percent"
+    value: 10.0
+    operator: "<="
+    unit: "%"
+    status: "PROPOSED_UNAPPROVED"
+    source: "Informational literature guideline; unvalidated for operational grading"
+  
+  cv_high_variability_min:
+    name: "High Length Variability CV Threshold"
+    metric: "cv_percent"
+    value: 15.0
+    operator: ">"
+    unit: "%"
+    status: "PROPOSED_UNAPPROVED"
+    source: "Informational literature guideline; unvalidated for operational grading"
+  
+  max_review_required_fraction:
+    name: "Review-Required Grains Tolerance"
+    metric: "review_required_fraction"
+    value: 0.10
+    operator: "<="
+    unit: "fraction"
+    status: "PROPOSED_UNAPPROVED"
+    source: "Internal inspection quality guard"
+
+  max_outlier_fraction:
+    name: "Statistical Outlier Tolerance (2.5-sigma)"
+    metric: "outlier_fraction"
+    value: 0.05
+    operator: "<="
+    unit: "fraction"
+    status: "PROPOSED_UNAPPROVED"
+    source: "Normal distribution expectation (~1.24% theoretical tail)"
+
+# ------------------------------------------------------------------------------
+# Descriptive Category Definitions
+# ------------------------------------------------------------------------------
+# Descriptive names only — NO commercial grades ("Grade A", "Standard", etc.)
+category_definitions:
+  - id: "MEASUREMENT_REVIEW_REQUIRED"
+    display_name: "Measurement review required"
+    description: "Batch contains ambiguous segmentation contact or high proportion of review-flagged grains"
+    required_rules:
+      - metric: "review_required_fraction"
+        operator: ">"
+        threshold_ref: "max_review_required_fraction"
+
+  - id: "CONSISTENT_LENGTH_DISTRIBUTION"
+    display_name: "Consistent length distribution"
+    description: "Low dispersion around central tendency indicating high batch length uniformity"
+    required_rules:
+      - metric: "cv_percent"
+        operator: "<="
+        threshold_ref: "cv_consistent_max"
+
+  - id: "MODERATE_LENGTH_VARIABILITY"
+    display_name: "Moderate length variability"
+    description: "Intermediate dispersion around central tendency within typical milling range"
+    required_rules:
+      - metric: "cv_percent"
+        operator: ">"
+        threshold_ref: "cv_consistent_max"
+      - metric: "cv_percent"
+        operator: "<="
+        threshold_ref: "cv_high_variability_min"
+
+  - id: "HIGH_LENGTH_VARIABILITY"
+    display_name: "High length variability"
+    description: "Elevated dispersion indicating a wider distribution of grain lengths in the batch"
+    required_rules:
+      - metric: "cv_percent"
+        operator: ">"
+        threshold_ref: "cv_high_variability_min"
+
+  - id: "INSUFFICIENT_DATA"
+    display_name: "Insufficient data for categorization"
+    description: "Sample size N is below the minimum required sample size for reliable categorization"
+    required_rules:
+      - metric: "sample_count_n"
+        operator: "<"
+        threshold_value: 30
+
+# ------------------------------------------------------------------------------
+# Export & Output Paths
+# ------------------------------------------------------------------------------
+export_settings:
+  output_dir: "artifacts/phase6/m6_5_outputs"
+  reports_dir: "artifacts/phase6/reports"
+  batch_summary_csv: "m6_5_batch_summary.csv"
+  individual_grain_csv: "m6_5_individual_grain_analysis.csv"
+  grain_review_flags_csv: "m6_5_grain_review_flags.csv"
+  category_assignment_csv: "m6_5_category_assignment.csv"
+  batch_analysis_json: "m6_5_batch_analysis.json"
+  batch_report_md: "m6_5_batch_analysis_report.md"
+
+mandatory_disclaimer: >
+  This system reports image-derived morphological measurements and within-batch consistency.
+  It does not provide certified commercial rice grades or determine moisture, aroma, cooking
+  quality, nutritional value or chemical safety.
