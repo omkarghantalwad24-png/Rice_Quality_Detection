@@ -236,6 +236,19 @@ def build_and_print_findings(context, variety_enabled: bool) -> None:
     print(f"   Uploaded photograph:      {_absolute(findings.get('original_image'))}")
     print(f"   Final annotated output:   {_absolute(findings.get('annotated_image'))}")
     print(f"   Combined findings board:  {_absolute(findings.get('findings_board'))}")
+    mm_stats = findings.get("length_statistics_mm")
+    if mm_stats:
+        print(
+            f"   Length (mm):              mean {mm_stats['mean_mm']:.2f} | "
+            f"median {mm_stats['median_mm']:.2f} | SD {mm_stats['std_mm']:.2f} | "
+            f"CV {mm_stats['cv_percent']:.2f}% | px/mm {mm_stats['pixels_per_mm']:.4f}"
+        )
+        print(f"   Per-grain mm table:       {_absolute(findings.get('per_grain_mm_table'))}")
+    else:
+        print(
+            "   Length (mm):              not available - supply --reference-diameter-mm "
+            "with the measured coin diameter to calibrate"
+        )
     if variety.get("dominant_variety"):
         print(
             f"   Rice type (experimental): {variety['dominant_variety']} "

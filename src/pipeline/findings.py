@@ -21,6 +21,13 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from src.pipeline.units import (
+    MM_TABLE,
+    calibration_factor,
+    convert_grain_rows,
+    convert_length_statistics,
+    format_mm_table,
+)
 from src.variety_classifier.adapter import (
     DISABLED,
     DOMAIN_SHIFT_NOTE,
@@ -40,6 +47,7 @@ ANNOTATED_CANDIDATES = (
 
 GRAIN_TABLE = "exports/m6_5_individual_grain_analysis.csv"
 VARIETY_TABLE = "exports/experimental_variety_predictions.csv"
+MM_TABLE_HEADER = ("candidate_id", "length_mm", "width_mm", "area_mm2", "perimeter_mm", "aspect_ratio", "measurement_status")
 FINDINGS_JSON = "exports/findings_summary.json"
 FINDINGS_BOARD = "images/m6_7_findings_board.png"
 
@@ -165,7 +173,19 @@ def _board_lines(findings: Dict[str, Any]) -> List[tuple]:
     counts = findings.get("candidate_counts") or {}
     stats = findings.get("length_statistics") or {}
     variety = findings.get("variety") or {}
-    unit = stats.get("unit") or "px"
+    if findings.get("measurement_unit") == "mm" and findings.get("length_statistics_mm"):
+        mm = findings["length_statistics_mm"]
+        stats = {
+            "mean_px": mm.get("mean_mm"),
+            "median_px": mm.get("median_mm"),
+            "std_px": mm.get("std_mm"),
+            "cv_percent": mm.get("cv_percent"),
+            "min_px": mm.get("min_mm"),
+            "max_px": mm.get("max_mm"),
+        }
+        unit = "mm"
+    else:
+        unit = stats.get("unit") or "px"
 
     if variety.get("dominant_variety"):
         variety_line = (
@@ -291,6 +311,21 @@ def build_findings(
     statistics.setdefault("unit", population_a.get("measurement_unit", "px"))
 
     grain_rows = _read_rows(base / GRAIN_TABLE)
+
+    # Millimetre view: available only with an explicit, recorded calibration.
+    factor = calibration_factor(manifest)
+    mm_table_path: Optional[Path] = None
+    if factor is not None:
+        mm_rows = format_mm_table(convert_grain_rows(grain_rows, factor))
+        mm_table_path = base / MM_TABLE
+        mm_table_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(mm_table_path, "w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(
+                handle, fieldnames=list(mm_rows[0].keys()) if mm_rows else list(MM_TABLE_HEADER)
+            )
+            writer.writeheader()
+            writer.writerows(mm_rows)
+
     review_grains = [
         row.get("candidate_id", "")
         for row in grain_rows
@@ -340,6 +375,17 @@ def build_findings(
         "findings_board": None,
         "candidate_counts": counts,
         "length_statistics": statistics,
+        "length_statistics_mm": convert_length_statistics(statistics, factor),
+        "length_statistics_mm_population_b": convert_length_statistics(
+            ((manifest.get("population_statistics") or {}).get("population_b") or {}).get(
+                "statistics"
+            )
+            or {},
+            factor,
+        ),
+        "measurement_unit": "mm" if factor is not None else "px",
+        "pixels_per_mm": round(factor, 6) if factor is not None else None,
+        "per_grain_mm_table": _relative(base, mm_table_path),
         "variety": variety,
         "review_required_grains": review_grains,
         "outlier_grains": outlier_grains,

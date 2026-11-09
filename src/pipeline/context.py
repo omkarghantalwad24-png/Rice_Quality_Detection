@@ -159,7 +159,25 @@ class BatchContext:
                 "empirical_validation_status": val_status,
                 "categorization_status": cat_status,
                 "assigned_category_id": cat_id,
+                # Canonical statistics remain in pixels; the factor makes the
+                # millimetre view reproducible without touching frozen exports.
                 "measurement_unit": "px",
+                "pixels_per_mm": (
+                    float(self.calibration_result.pixels_per_mm)
+                    if self.calibration_result and self.calibration_result.pixels_per_mm
+                    else None
+                ),
+                "detected_diameter_px": (
+                    float(self.calibration_result.detected_diameter_px)
+                    if self.calibration_result and self.calibration_result.detected_diameter_px
+                    else None
+                ),
+                "user_confirmed_diameter_mm": (
+                    float(self.calibration_result.user_confirmed_diameter_mm)
+                    if self.calibration_result
+                    and self.calibration_result.user_confirmed_diameter_mm
+                    else None
+                ),
             },
             "population_statistics": {
                 "population_a": pop_a_dict,

@@ -26,6 +26,7 @@ from src.batch_manager.compare import ComparisonResult, compare_batches
 from src.batch_manager.registry import BatchRegistry, BatchSummary
 from src.batch_manager.store import BatchStore, BatchStoreError
 from src.pipeline.findings import FINDINGS_JSON, build_findings
+from src.pipeline.units import calibration_factor, mm_value
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_STORE_ROOT = REPO_ROOT / "artifacts" / "batches"
@@ -92,10 +93,13 @@ class AnalysisService:
         manifest = self.store.load_manifest(batch_id)
         summary = self.get_summary(batch_id)
         export = self.store.load_export_json(batch_id)
+        factor = calibration_factor(manifest)
         return {
             "batch_id": batch_id,
             "findings": self.findings(batch_id),
             "grains": self.grain_table(batch_id),
+            "measurement_unit": "mm" if factor else "px",
+            "pixels_per_mm": round(factor, 6) if factor else None,
             "summary": summary.to_dict() if summary else None,
             "manifest": manifest,
             "governance": manifest.get("governance_statuses", {}),
@@ -118,12 +122,18 @@ class AnalysisService:
             return None
 
     def grain_table(self, batch_id: str, limit: int = 200) -> List[Dict[str, Any]]:
-        """Per-grain measurements merged with experimental variety predictions."""
+        """Per-grain measurements in millimetres when calibrated, else pixels."""
         grain_path = self.store.artifact_path(
             batch_id, "exports/m6_5_individual_grain_analysis.csv"
         )
         if not grain_path.is_file():
             return []
+
+        try:
+            factor = calibration_factor(self.store.load_manifest(batch_id))
+        except Exception:
+            factor = None
+        unit = "mm" if factor else "px"
 
         variety_by_id: Dict[str, Dict[str, str]] = {}
         variety_path = self.store.artifact_path(
@@ -146,6 +156,7 @@ class AnalysisService:
                     flags.append("review")
                 if str(row.get("is_statistical_outlier")).lower() == "true":
                     flags.append("outlier")
+                length_mm = mm_value(row.get("major_axis_px"), factor)
                 rows.append(
                     {
                         "candidate_id": candidate_id,
@@ -154,6 +165,23 @@ class AnalysisService:
                         "minor_axis_px": row.get("minor_axis_px", ""),
                         "aspect_ratio": row.get("aspect_ratio", ""),
                         "area_px": row.get("area_px", ""),
+                        # Display values in the batch's reporting unit.
+                        "unit": unit,
+                        "length": (
+                            round(length_mm, 3)
+                            if length_mm is not None
+                            else row.get("major_axis_px", "")
+                        ),
+                        "width": (
+                            round(mm_value(row.get("minor_axis_px"), factor), 3)
+                            if factor
+                            else row.get("minor_axis_px", "")
+                        ),
+                        "area": (
+                            round(mm_value(row.get("area_px"), factor, squared=True), 3)
+                            if factor
+                            else row.get("area_px", "")
+                        ),
                         "flags": ", ".join(flags),
                         "variety": prediction.get("variety") or "",
                         "variety_confidence": prediction.get("confidence") or "",
