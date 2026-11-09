@@ -119,8 +119,14 @@ class _FakePipeline:
             json.dumps({"batch_id": batch_id}), encoding="utf-8"
         )
         (output_dir / "images").mkdir(exist_ok=True)
-        (output_dir / "images" / "m6_6_annotated_grain_analysis.png").write_bytes(
-            b"\x89PNG\r\n\x1a\n" + b"0" * 32
+        for name in ("m6_6_original_image.png", "m6_6_annotated_grain_analysis.png"):
+            (output_dir / "images" / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
+        (output_dir / "exports" / "m6_5_individual_grain_analysis.csv").write_text(
+            "candidate_id,measurement_status,major_axis_px,minor_axis_px,aspect_ratio,"
+            "area_px,measurement_review_required,is_statistical_outlier\n"
+            "GRAIN_001,MEASURED,65.10,17.40,3.74,900.2,False,False\n"
+            "GRAIN_002,REVIEW_REQUIRED,54.45,15.56,3.50,596.5,True,False\n",
+            encoding="utf-8",
         )
         (output_dir / "reports").mkdir(exist_ok=True)
         (output_dir / "reports" / "batch_inspection_report.md").write_text(
@@ -129,7 +135,50 @@ class _FakePipeline:
         return _FakeContext(manifest)
 
 
-def seed_batch(service: AnalysisService, batch_id: str, mean_px: float = 65.2979) -> None:
+def make_findings(batch_id: str, mean_px: float = 65.2979) -> dict:
+    return {
+        "batch_id": batch_id,
+        "image_filename": "rice.jpg",
+        "original_image": "images/m6_6_original_image.png",
+        "annotated_image": "images/m6_6_annotated_grain_analysis.png",
+        "findings_board": "images/m6_6_annotated_grain_analysis.png",
+        "candidate_counts": make_manifest(batch_id) ["candidate_counts"],
+        "length_statistics": {
+            "unit": "px",
+            "mean_px": mean_px,
+            "median_px": 64.8951,
+            "std_px": 6.904,
+            "cv_percent": 10.5731,
+            "min_px": 54.4472,
+            "max_px": 83.812,
+        },
+        "variety": {
+            "status": "EXPERIMENTAL_ESTIMATE",
+            "dominant_variety": "Basmati",
+            "share": 0.95,
+            "grains_predicted": 40,
+            "mean_confidence": 0.7173,
+            "counts": {"Basmati": 38, "Kolam": 2},
+            "probe_agreement_rate": 0.9,
+            "caveat": "Rice type is an experimental classifier estimate, not a validated identification.",
+            "domain_shift": "Domain shift: not validated for batch photographs.",
+            "note": "Single-batch experimental consensus across predicted grains.",
+        },
+        "review_required_grains": ["GRAIN_037"],
+        "outlier_grains": ["GRAIN_008"],
+        "calibration_status": "UNCERTAIN",
+        "validation_status": "VALIDATION_PENDING",
+        "categorization_status": "CATEGORIZATION_PENDING",
+        "notes": ["Length statistics are in image pixels."],
+    }
+
+
+def seed_batch(
+    service: AnalysisService,
+    batch_id: str,
+    mean_px: float = 65.2979,
+    with_findings: bool = True,
+) -> None:
     directory = service.store.batch_dir(batch_id)
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "batch_manifest.json").write_text(
@@ -139,18 +188,30 @@ def seed_batch(service: AnalysisService, batch_id: str, mean_px: float = 65.2979
     (directory / "exports" / "m6_5_batch_analysis.json").write_text(
         json.dumps({"batch_id": batch_id}), encoding="utf-8"
     )
-    (directory / "images").mkdir(exist_ok=True)
-    (directory / "images" / "m6_6_annotated_grain_analysis.png").write_bytes(
-        b"\x89PNG\r\n\x1a\n" + b"0" * 32
+    (directory / "exports" / "m6_5_individual_grain_analysis.csv").write_text(
+        "candidate_id,measurement_status,major_axis_px,minor_axis_px,aspect_ratio,"
+        "area_px,measurement_review_required,is_statistical_outlier\n"
+        "GRAIN_001,MEASURED,65.10,17.40,3.74,900.2,False,False\n"
+        "GRAIN_037,REVIEW_REQUIRED,54.45,15.56,3.50,596.5,True,False\n",
+        encoding="utf-8",
     )
+    (directory / "images").mkdir(exist_ok=True)
+    for name in ("m6_6_original_image.png", "m6_6_annotated_grain_analysis.png"):
+        (directory / "images" / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
     (directory / "reports").mkdir(exist_ok=True)
     (directory / "reports" / "batch_inspection_report.pdf").write_bytes(b"%PDF-1.4")
+    if with_findings:
+        (directory / "exports" / "findings_summary.json").write_text(
+            json.dumps(make_findings(batch_id, mean_px)), encoding="utf-8"
+        )
 
 
 @pytest.fixture
 def service(tmp_path):
     svc = AnalysisService(
-        store_root=tmp_path / "batches", pipeline_factory=lambda: _FakePipeline()
+        store_root=tmp_path / "batches",
+        pipeline_factory=lambda: _FakePipeline(),
+        variety_enabled=False,
     )
     seed_batch(svc, "BATCH_A", mean_px=65.2979)
     seed_batch(svc, "BATCH_B", mean_px=61.5)
@@ -176,6 +237,34 @@ class TestAnalysisService:
         assert result["summary"]["accepted_grains"] == 46
         assert (Path(result["output_dir"]) / "batch_manifest.json").is_file()
         assert service.get_summary("BATCH_NEW") is not None
+
+        # Findings package: images + persisted summary, classifier disabled here.
+        findings = result["findings"]
+        assert findings["original_image"] == "images/m6_6_original_image.png"
+        assert findings["annotated_image"] == "images/m6_6_annotated_grain_analysis.png"
+        assert findings["variety"]["status"] in {"DISABLED", "NOT_EVALUABLE"}
+        assert (Path(result["output_dir"]) / "exports" / "findings_summary.json").is_file()
+        assert service.findings("BATCH_NEW")["batch_id"] == "BATCH_NEW"
+
+    def test_grain_table_merges_variety_predictions(self, service, tmp_path):
+        image = tmp_path / "rice_sample.jpg"
+        image.write_bytes(JPEG_BYTES)
+        result = service.analyze(image, batch_id="BATCH_GRAINS")
+
+        variety_csv = Path(result["output_dir"]) / "exports" / "experimental_variety_predictions.csv"
+        variety_csv.write_text(
+            "candidate_id,variety,confidence,p_basmati,p_kolam,status,probe_variety,"
+            "probe_agreement,latency_ms\n"
+            "GRAIN_001,Basmati,0.9300,0.93,0.07,PREDICTED,Basmati,True,31.2\n",
+            encoding="utf-8",
+        )
+
+        rows = service.grain_table("BATCH_GRAINS")
+        assert len(rows) == 2
+        assert rows[0]["candidate_id"] == "GRAIN_001"
+        assert rows[0]["variety"] == "Basmati"
+        assert rows[1]["variety"] == ""
+        assert "review" in rows[1]["flags"]
 
     def test_duplicate_batch_id_gets_a_suffix(self, service, tmp_path):
         image = tmp_path / "rice_sample.jpg"
@@ -248,6 +337,29 @@ class TestRoutes:
         assert "UNCERTAIN" in body
         assert "m6_6_annotated_grain_analysis.png" in body
         assert "batch_inspection_report.pdf" in body
+
+    def test_batch_detail_leads_with_uploaded_and_final_images(self, client):
+        body = client.get("/batch/BATCH_A").get_data(as_text=True)
+        assert "Uploaded photograph" in body
+        assert "Final output" in body
+        assert "Rice type (experimental)" in body
+        assert "Basmati" in body
+        assert "EXPERIMENTAL" in body
+        assert "Per-grain findings" in body
+        assert "GRAIN_037" in body
+        assert "experimental classifier estimate" in body
+
+    def test_grain_table_shows_measurements_and_flags(self, client):
+        body = client.get("/batch/BATCH_A").get_data(as_text=True)
+        assert "65.10" in body
+        assert "54.45" in body
+        assert "review" in body.lower()
+
+    def test_batch_without_findings_renders_an_explanation(self, client, service):
+        seed_batch(service, "BATCH_OLD", with_findings=False)
+        service.registry.refresh()
+        body = client.get("/batch/BATCH_OLD").get_data(as_text=True)
+        assert "predates the findings package" in body
 
     def test_unknown_batch_returns_404(self, client):
         assert client.get("/batch/BATCH_MISSING").status_code == 404

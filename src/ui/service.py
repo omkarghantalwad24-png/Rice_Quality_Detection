@@ -11,6 +11,8 @@ It executes the frozen Phase 6 pipeline and presents what the pipeline wrote.
 
 from __future__ import annotations
 
+import csv
+import json
 import os
 import tempfile
 import threading
@@ -23,6 +25,7 @@ os.environ.setdefault("MPLCONFIGDIR", tempfile.gettempdir())
 from src.batch_manager.compare import ComparisonResult, compare_batches
 from src.batch_manager.registry import BatchRegistry, BatchSummary
 from src.batch_manager.store import BatchStore, BatchStoreError
+from src.pipeline.findings import FINDINGS_JSON, build_findings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_STORE_ROOT = REPO_ROOT / "artifacts" / "batches"
@@ -60,10 +63,15 @@ class AnalysisService:
         store_root: Path | str | None = None,
         config_path: str | None = None,
         pipeline_factory: Optional[Callable[[], Any]] = None,
+        variety_enabled: bool = True,
+        variety_max_grains: Optional[int] = None,
     ) -> None:
         self.store = BatchStore(store_root or DEFAULT_STORE_ROOT)
         self.registry = BatchRegistry(self.store)
         self.config_path = config_path
+        self.variety_enabled = bool(variety_enabled)
+        self.variety_max_grains = variety_max_grains
+        self._variety_adapter = None
         self._pipeline_factory = pipeline_factory or self._default_pipeline_factory
 
     # ------------------------------------------------------------------ setup
@@ -86,6 +94,8 @@ class AnalysisService:
         export = self.store.load_export_json(batch_id)
         return {
             "batch_id": batch_id,
+            "findings": self.findings(batch_id),
+            "grains": self.grain_table(batch_id),
             "summary": summary.to_dict() if summary else None,
             "manifest": manifest,
             "governance": manifest.get("governance_statuses", {}),
@@ -96,6 +106,60 @@ class AnalysisService:
             "warnings": manifest.get("warnings", []),
             "errors": manifest.get("errors", []),
         }
+
+    def findings(self, batch_id: str) -> Optional[Dict[str, Any]]:
+        """Load the persisted findings package, if the batch has one."""
+        path = self.store.artifact_path(batch_id, FINDINGS_JSON)
+        if not path.is_file():
+            return None
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def grain_table(self, batch_id: str, limit: int = 200) -> List[Dict[str, Any]]:
+        """Per-grain measurements merged with experimental variety predictions."""
+        grain_path = self.store.artifact_path(
+            batch_id, "exports/m6_5_individual_grain_analysis.csv"
+        )
+        if not grain_path.is_file():
+            return []
+
+        variety_by_id: Dict[str, Dict[str, str]] = {}
+        variety_path = self.store.artifact_path(
+            batch_id, "exports/experimental_variety_predictions.csv"
+        )
+        if variety_path.is_file():
+            with open(variety_path, newline="", encoding="utf-8") as handle:
+                for row in csv.DictReader(handle):
+                    variety_by_id[row.get("candidate_id", "")] = row
+
+        rows: List[Dict[str, Any]] = []
+        with open(grain_path, newline="", encoding="utf-8") as handle:
+            for row in csv.DictReader(handle):
+                if len(rows) >= limit:
+                    break
+                candidate_id = row.get("candidate_id", "")
+                prediction = variety_by_id.get(candidate_id, {})
+                flags = []
+                if str(row.get("measurement_review_required")).lower() == "true":
+                    flags.append("review")
+                if str(row.get("is_statistical_outlier")).lower() == "true":
+                    flags.append("outlier")
+                rows.append(
+                    {
+                        "candidate_id": candidate_id,
+                        "measurement_status": row.get("measurement_status", ""),
+                        "major_axis_px": row.get("major_axis_px", ""),
+                        "minor_axis_px": row.get("minor_axis_px", ""),
+                        "aspect_ratio": row.get("aspect_ratio", ""),
+                        "area_px": row.get("area_px", ""),
+                        "flags": ", ".join(flags),
+                        "variety": prediction.get("variety") or "",
+                        "variety_confidence": prediction.get("confidence") or "",
+                    }
+                )
+        return rows
 
     def list_artifacts(self, batch_id: str) -> List[Dict[str, Any]]:
         """Enumerate produced files, grouped for presentation."""
@@ -190,6 +254,18 @@ class AnalysisService:
             )
             manifest = context.to_manifest_dict()
 
+            # Post-analysis findings package (images + experimental variety).
+            try:
+                findings = build_findings(
+                    output_dir=output_dir,
+                    manifest=manifest,
+                    variety_enabled=self.variety_enabled,
+                    adapter=self.variety_adapter if self.variety_enabled else None,
+                    max_grains=self.variety_max_grains,
+                )
+            except Exception as exc:  # never fail an analysis over the summary
+                findings = {"status": "UNAVAILABLE", "error": str(exc)}
+
         summaries = self.registry.refresh()
         summary = next((s for s in summaries if s.batch_id == resolved_id), None)
         return {
@@ -197,6 +273,7 @@ class AnalysisService:
             "output_dir": str(output_dir),
             "summary": summary.to_dict() if summary else None,
             "manifest": manifest,
+            "findings": findings,
         }
 
     def analyze_upload(
@@ -234,6 +311,15 @@ class AnalysisService:
         )
 
     # --------------------------------------------------------------- variety
+    @property
+    def variety_adapter(self):
+        """Lazily constructed experimental classifier (never used by the pipeline)."""
+        if self._variety_adapter is None:
+            from src.variety_classifier.adapter import VarietyClassifierAdapter
+
+            self._variety_adapter = VarietyClassifierAdapter(enabled=True)
+        return self._variety_adapter
+
     def variety_available(self) -> bool:
-        """The experimental variety classifier is disabled unless configured."""
-        return False
+        """True when the experimental classifier is enabled and its models exist."""
+        return bool(self.variety_enabled and self.variety_adapter.available())

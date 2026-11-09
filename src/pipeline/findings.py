@@ -1,0 +1,370 @@
+"""Phase 6.7.7 — operator findings package.
+
+Turns a completed batch into something a human can read at a glance:
+
+* the uploaded photograph and the final annotated image, side by side;
+* an experimental rice-type estimate derived from per-grain predictions;
+* the measured findings (counts, length statistics, review and outlier grains,
+  governance statuses);
+* a single downloadable "findings board" PNG combining all of the above.
+
+Governance: the variety estimate is computed *after* the pipeline has finished,
+from a separate CSV, and is labelled experimental everywhere. It never enters the
+morphology or statistics path, and no reported status is upgraded.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+from collections import Counter
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from src.variety_classifier.adapter import (
+    DISABLED,
+    DOMAIN_SHIFT_NOTE,
+    NOT_EVALUABLE,
+    PREDICTED,
+    VarietyClassifierAdapter,
+)
+
+ORIGINAL_CANDIDATES = (
+    "images/m6_6_original_image.png",
+    "images/original_image.png",
+)
+ANNOTATED_CANDIDATES = (
+    "images/m6_6_annotated_grain_analysis.png",
+    "images/annotated_grain_analysis.png",
+)
+
+GRAIN_TABLE = "exports/m6_5_individual_grain_analysis.csv"
+VARIETY_TABLE = "exports/experimental_variety_predictions.csv"
+FINDINGS_JSON = "exports/findings_summary.json"
+FINDINGS_BOARD = "images/m6_7_findings_board.png"
+
+VARIETY_CAVEAT = (
+    "Rice type is an experimental classifier estimate, not a validated "
+    "identification: the Phase 5 models were trained on close-up 224x224 crops "
+    "and have not been validated for batch photographs."
+)
+
+
+# --------------------------------------------------------------------- helpers
+def _first_existing(base: Path, candidates) -> Optional[Path]:
+    for relative in candidates:
+        path = base / relative
+        if path.is_file():
+            return path
+    return None
+
+
+def _relative(base: Path, path: Optional[Path]) -> Optional[str]:
+    if path is None:
+        return None
+    try:
+        return path.relative_to(base).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _read_rows(path: Path) -> List[Dict[str, str]]:
+    if not path.is_file():
+        return []
+    with open(path, newline="", encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
+
+
+def _as_float(value: Any) -> Optional[float]:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_true(value: Any) -> bool:
+    return str(value).strip().lower() == "true"
+
+
+# ------------------------------------------------------------ variety summary
+def summarize_variety(
+    rows: List[Dict[str, str]], status_if_empty: str = DISABLED
+) -> Dict[str, Any]:
+    """Aggregate per-grain predictions into a single experimental estimate."""
+    predicted = [
+        row
+        for row in rows
+        if str(row.get("status", "")).upper() == PREDICTED
+        and row.get("variety")
+    ]
+
+    summary: Dict[str, Any] = {
+        "status": status_if_empty,
+        "dominant_variety": None,
+        "share": None,
+        "counts": {},
+        "mean_confidence": None,
+        "probe_agreement_rate": None,
+        "grains_predicted": 0,
+        "caveat": VARIETY_CAVEAT,
+        "domain_shift": DOMAIN_SHIFT_NOTE,
+        "note": "No per-grain variety predictions were available.",
+    }
+    if not predicted:
+        return summary
+
+    counts = Counter(str(row["variety"]) for row in predicted)
+    dominant, dominant_count = counts.most_common(1)[0]
+
+    confidences = [c for c in (_as_float(row.get("confidence")) for row in predicted) if c is not None]
+    agreements = [
+        str(row.get("probe_agreement")).strip().lower()
+        for row in predicted
+        if str(row.get("probe_agreement")).strip().lower() in {"true", "false"}
+    ]
+
+    summary.update(
+        {
+            "status": "EXPERIMENTAL_ESTIMATE",
+            "dominant_variety": dominant,
+            "share": round(dominant_count / len(predicted), 4),
+            "counts": dict(counts),
+            "mean_confidence": (
+                round(sum(confidences) / len(confidences), 4) if confidences else None
+            ),
+            "probe_agreement_rate": (
+                round(sum(1 for a in agreements if a == "true") / len(agreements), 4)
+                if agreements
+                else None
+            ),
+            "grains_predicted": len(predicted),
+            "note": "Single-batch experimental consensus across predicted grains.",
+        }
+    )
+    return summary
+
+
+# ------------------------------------------------------------------- board art
+def _load_rgb(path: Optional[Path]):
+    """Load an image as RGB for display, or ``None`` when unreadable."""
+    if path is None or not Path(path).is_file():
+        return None
+    try:
+        import cv2
+
+        image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        if image is None:
+            return None
+        return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    except Exception:
+        return None
+
+
+def _board_lines(findings: Dict[str, Any]) -> List[tuple]:
+    """(text, fontsize, colour) rows drawn on the findings board."""
+    counts = findings.get("candidate_counts") or {}
+    stats = findings.get("length_statistics") or {}
+    variety = findings.get("variety") or {}
+    unit = stats.get("unit") or "px"
+
+    if variety.get("dominant_variety"):
+        variety_line = (
+            f"RICE TYPE (experimental): {variety['dominant_variety']}   "
+            f"|   {round((variety.get('share') or 0) * 100)}% of "
+            f"{variety.get('grains_predicted', 0)} grains   "
+            f"|   mean confidence {variety.get('mean_confidence')}"
+        )
+    else:
+        variety_line = f"RICE TYPE (experimental): not available ({variety.get('status', 'DISABLED')})"
+
+    def num(value, digits=2):
+        return "-" if value is None else f"{float(value):.{digits}f}"
+
+    return [
+        (f"GRAINS:  {counts.get('total_candidates', 0)} detected  |  "
+         f"{counts.get('accepted_grains', 0)} accepted  |  "
+         f"{counts.get('rejected_candidates', 0)} rejected (too small)  |  "
+         f"{counts.get('measured_grains', 0)} measured  |  "
+         f"{counts.get('review_required_grains', 0)} need review  |  "
+         f"{counts.get('outlier_grains', 0)} outlier", 10.5, "#14201c"),
+        (f"LENGTH ({unit}):  mean {num(stats.get('mean_px'))}  |  median {num(stats.get('median_px'))}"
+         f"  |  SD {num(stats.get('std_px'))}  |  CV {num(stats.get('cv_percent'))}%"
+         f"  |  range {num(stats.get('min_px'))}-{num(stats.get('max_px'))}", 10.5, "#14201c"),
+        (f"CALIBRATION: {findings.get('calibration_status')}  |  "
+         f"VALIDATION: {findings.get('validation_status')}  |  "
+         f"CATEGORIZATION: {findings.get('categorization_status')}", 10.5, "#4b5f57"),
+        (variety_line, 10.5, "#1f6b4d"),
+        (VARIETY_CAVEAT, 8.6, "#8a5a00"),
+        ("Pixel units unless a user-confirmed coin diameter was supplied. No commercial grading, "
+         "no defect claims, no status upgrades.", 8.6, "#4b5f57"),
+    ]
+
+
+def render_findings_board(
+    findings: Dict[str, Any],
+    original_path: Optional[Path],
+    annotated_path: Optional[Path],
+    destination: Path,
+    dpi: int = 140,
+) -> Path:
+    """Render the combined findings board PNG (photograph + result + findings)."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+
+    figure = Figure(figsize=(13.5, 9.2), dpi=dpi, facecolor="white")
+    FigureCanvasAgg(figure)
+    grid = figure.add_gridspec(2, 2, height_ratios=(3.0, 1.75), hspace=0.16, wspace=0.05)
+
+    panels = (
+        (grid[0, 0], _load_rgb(original_path), "Uploaded photograph"),
+        (grid[0, 1], _load_rgb(annotated_path), "Final output - detected grains & measurements"),
+    )
+    for spec, image, title in panels:
+        axis = figure.add_subplot(spec)
+        axis.set_facecolor("#eef2ef")
+        axis.set_title(title, fontsize=12, color="#14201c", pad=8, fontweight="bold")
+        axis.set_xticks([])
+        axis.set_yticks([])
+        for spine in axis.spines.values():
+            spine.set_color("#d9e2dc")
+        if image is not None:
+            axis.imshow(image)
+        else:
+            axis.text(
+                0.5, 0.5, "image unavailable", ha="center", va="center",
+                fontsize=10, color="#4b5f57", transform=axis.transAxes,
+            )
+
+    text_axis = figure.add_subplot(grid[1, :])
+    text_axis.axis("off")
+    text_axis.set_xlim(0, 1)
+    text_axis.set_ylim(0, 1)
+    text_axis.add_patch(
+        __import__("matplotlib.patches", fromlist=["Rectangle"]).Rectangle(
+            (0, 0), 1, 1, facecolor="#f7faf8", edgecolor="#d9e2dc"
+        )
+    )
+
+    cursor = 0.93
+    for text, size, colour in _board_lines(findings):
+        text_axis.text(
+            0.012, cursor, text, fontsize=size, color=colour, va="top", ha="left",
+            family="DejaVu Sans", transform=text_axis.transAxes,
+        )
+        cursor -= 0.165
+
+    figure.text(
+        0.012, 0.975,
+        f"Batch findings - {findings.get('batch_id', '')}",
+        fontsize=15, fontweight="bold", color="#14201c",
+    )
+    figure.text(
+        0.012, 0.955,
+        f"Photograph: {findings.get('image_filename', '')}",
+        fontsize=9, color="#4b5f57",
+    )
+
+    figure.savefig(destination, dpi=dpi, facecolor="white", bbox_inches="tight")
+    return destination
+
+
+# ------------------------------------------------------------------- assembly
+def build_findings(
+    output_dir: Path | str,
+    manifest: Dict[str, Any],
+    variety_enabled: bool = True,
+    adapter: Optional[VarietyClassifierAdapter] = None,
+    max_grains: Optional[int] = None,
+    render_board: bool = True,
+) -> Dict[str, Any]:
+    """Assemble, persist and return the findings package for one batch."""
+    from src.pipeline.variety_adapter import attach_variety_predictions
+
+    base = Path(output_dir)
+    counts = manifest.get("candidate_counts") or {}
+    governance = manifest.get("governance_statuses") or {}
+    population_a = (manifest.get("population_statistics") or {}).get("population_a") or {}
+    statistics = dict(population_a.get("statistics") or {})
+    statistics.setdefault("unit", population_a.get("measurement_unit", "px"))
+
+    grain_rows = _read_rows(base / GRAIN_TABLE)
+    review_grains = [
+        row.get("candidate_id", "")
+        for row in grain_rows
+        if _is_true(row.get("measurement_review_required"))
+    ]
+    outlier_grains = [
+        row.get("candidate_id", "")
+        for row in grain_rows
+        if _is_true(row.get("is_statistical_outlier"))
+    ]
+
+    original_path = _first_existing(base, ORIGINAL_CANDIDATES)
+    annotated_path = _first_existing(base, ANNOTATED_CANDIDATES)
+
+    # Experimental variety estimate — computed after the batch is complete.
+    attachment: Dict[str, Any] = {}
+    if not variety_enabled:
+        variety = summarize_variety([], status_if_empty=DISABLED)
+    else:
+        active_adapter = adapter or VarietyClassifierAdapter(enabled=True)
+        if active_adapter.available() and original_path is not None:
+            try:
+                attachment = attach_variety_predictions(
+                    image_path=original_path,
+                    grain_csv_path=base / GRAIN_TABLE,
+                    adapter=active_adapter,
+                    output_csv=base / VARIETY_TABLE,
+                    max_grains=max_grains,
+                )
+                variety = summarize_variety(_read_rows(base / VARIETY_TABLE))
+                variety["attachment"] = attachment
+            except Exception as exc:  # pragma: no cover - defensive
+                variety = summarize_variety([], status_if_empty=NOT_EVALUABLE)
+                variety["note"] = f"Variety inference failed: {exc}"
+        else:
+            variety = summarize_variety([], status_if_empty=NOT_EVALUABLE)
+            variety["note"] = (
+                "Classifier enabled but its model files (or the photograph copy) "
+                "are unavailable; no estimate was produced."
+            )
+
+    findings: Dict[str, Any] = {
+        "batch_id": manifest.get("batch_id", ""),
+        "image_filename": (manifest.get("input_metadata") or {}).get("filename", ""),
+        "original_image": _relative(base, original_path),
+        "annotated_image": _relative(base, annotated_path),
+        "findings_board": None,
+        "candidate_counts": counts,
+        "length_statistics": statistics,
+        "variety": variety,
+        "review_required_grains": review_grains,
+        "outlier_grains": outlier_grains,
+        "calibration_status": governance.get("calibration_status"),
+        "validation_status": governance.get("empirical_validation_status"),
+        "categorization_status": governance.get("categorization_status"),
+        "notes": [
+            "Length statistics are in image pixels unless a user-confirmed coin "
+            "diameter was supplied.",
+            "The variety estimate is experimental and is not part of the batch "
+            "statistics, which are identical whether it is enabled or not.",
+        ],
+    }
+
+    if render_board:
+        try:
+            board_path = render_findings_board(
+                findings, original_path, annotated_path, base / FINDINGS_BOARD
+            )
+            findings["findings_board"] = _relative(base, board_path)
+        except Exception as exc:  # pragma: no cover - defensive
+            findings["board_error"] = str(exc)
+
+    (base / FINDINGS_JSON).parent.mkdir(parents=True, exist_ok=True)
+    (base / FINDINGS_JSON).write_text(
+        json.dumps(findings, indent=2, default=str), encoding="utf-8"
+    )
+    return findings

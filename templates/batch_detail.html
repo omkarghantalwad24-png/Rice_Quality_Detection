@@ -2,6 +2,10 @@
 {% block title %}{{ detail.batch_id }} · DhanyaDrishti AI{% endblock %}
 
 {% block content %}
+{% set f = detail.findings %}
+{% set counts = detail.candidate_counts %}
+{% set variety = f.variety if f else None %}
+
 <section class="panel">
   <div class="panel-head">
     <div>
@@ -17,14 +21,96 @@
     </span>
   </div>
 
-  <div class="metric-grid">
-    <div class="metric"><span class="metric-label">Candidates</span><span class="metric-value">{{ detail.candidate_counts.total_candidates }}</span></div>
-    <div class="metric"><span class="metric-label">Accepted grains</span><span class="metric-value">{{ detail.candidate_counts.accepted_grains }}</span></div>
-    <div class="metric"><span class="metric-label">Rejected</span><span class="metric-value">{{ detail.candidate_counts.rejected_candidates }}</span></div>
-    <div class="metric"><span class="metric-label">Measured</span><span class="metric-value">{{ detail.candidate_counts.measured_grains }}</span></div>
-    <div class="metric"><span class="metric-label">Review required</span><span class="metric-value">{{ detail.candidate_counts.review_required_grains }}</span></div>
-    <div class="metric"><span class="metric-label">Outliers (&gt;2.5σ)</span><span class="metric-value">{{ detail.candidate_counts.outlier_grains }}</span></div>
+  {% if f %}
+  <div class="duo">
+    <figure class="shot">
+      <figcaption>Uploaded photograph</figcaption>
+      {% if f.original_image %}
+        <a href="{{ url_for('artifact', batch_id=detail.batch_id, relative_path=f.original_image) }}">
+          <img src="{{ url_for('artifact', batch_id=detail.batch_id, relative_path=f.original_image) }}"
+               alt="Uploaded photograph">
+        </a>
+      {% else %}
+        <p class="empty">Original photograph copy not available for this batch.</p>
+      {% endif %}
+    </figure>
+
+    <figure class="shot">
+      <figcaption>Final output — detected grains &amp; measured axes</figcaption>
+      {% if f.annotated_image %}
+        <a href="{{ url_for('artifact', batch_id=detail.batch_id, relative_path=f.annotated_image) }}">
+          <img src="{{ url_for('artifact', batch_id=detail.batch_id, relative_path=f.annotated_image) }}"
+               alt="Annotated analysis output">
+        </a>
+      {% else %}
+        <p class="empty">Annotated output not available for this batch.</p>
+      {% endif %}
+    </figure>
   </div>
+  {% else %}
+  <p class="empty">
+    This batch predates the findings package. Re-analyse the photograph (or run the CLI
+    again) to generate the side-by-side images and the findings board.
+  </p>
+  {% endif %}
+
+  <div class="metric-grid">
+    <div class="metric highlight">
+      <span class="metric-label">Rice type (experimental)</span>
+      {% if variety and variety.dominant_variety %}
+        <span class="metric-value">{{ variety.dominant_variety }}</span>
+        <small class="muted">
+          {{ ((variety.share or 0) * 100)|round(0)|int }}% of {{ variety.grains_predicted }} grains
+          · confidence {{ variety.mean_confidence|num(2) }}
+        </small>
+        <span class="pill pending">EXPERIMENTAL</span>
+      {% else %}
+        <span class="metric-value muted">—</span>
+        <small class="muted">{{ variety.status if variety else 'not generated' }}</small>
+      {% endif %}
+    </div>
+    <div class="metric">
+      <span class="metric-label">Grains accepted</span>
+      <span class="metric-value">{{ counts.accepted_grains }}</span>
+      <small class="muted">{{ counts.rejected_candidates }} rejected · {{ counts.total_candidates }} candidates</small>
+    </div>
+    <div class="metric">
+      <span class="metric-label">Mean length</span>
+      <span class="metric-value">
+        {% if detail.population_statistics.population_a %}
+          {{ detail.population_statistics.population_a.statistics.mean_px|num }}
+        {% else %}—{% endif %}
+      </span>
+      <small class="muted">{{ detail.population_statistics.population_a.measurement_unit if detail.population_statistics.population_a else 'px' }}</small>
+    </div>
+    <div class="metric">
+      <span class="metric-label">Length CV</span>
+      <span class="metric-value">
+        {% if detail.population_statistics.population_a %}
+          {{ detail.population_statistics.population_a.statistics.cv_percent|num }}%
+        {% else %}—{% endif %}
+      </span>
+      <small class="muted">within-batch consistency</small>
+    </div>
+    <div class="metric">
+      <span class="metric-label">Needs review</span>
+      <span class="metric-value">{{ counts.review_required_grains }}</span>
+      <small class="muted">{{ counts.outlier_grains }} statistical outlier</small>
+    </div>
+  </div>
+
+  {% if f and f.findings_board %}
+  <h3>Findings board</h3>
+  <p class="muted small">One image containing the photograph, the detected grains and every measured finding.</p>
+  <a href="{{ url_for('artifact', batch_id=detail.batch_id, relative_path=f.findings_board) }}">
+    <img class="board" src="{{ url_for('artifact', batch_id=detail.batch_id, relative_path=f.findings_board) }}"
+         alt="Combined findings board">
+  </a>
+  {% endif %}
+
+  {% if variety and variety.caveat %}
+  <p class="caveat"><strong>Rice-type caveat:</strong> {{ variety.caveat }}</p>
+  {% endif %}
 </section>
 
 <section class="panel">
@@ -75,6 +161,49 @@
 </section>
 
 <section class="panel">
+  <h2>Per-grain findings</h2>
+  <p class="muted small">
+    Measurements per detected grain. The variety column is the experimental classifier
+    output and is shown for inspection only — it never alters these measurements.
+  </p>
+  {% if detail.grains %}
+  <div class="table-scroll">
+    <table class="data-table compact">
+      <thead>
+        <tr>
+          <th>Grain</th>
+          <th class="num">Length px</th>
+          <th class="num">Width px</th>
+          <th class="num">Aspect</th>
+          <th class="num">Area px²</th>
+          <th>Status</th>
+          <th>Flags</th>
+          <th>Variety (exp.)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for g in detail.grains %}
+        <tr class="{{ 'flagged' if g.flags else '' }}">
+          <td class="mono">{{ g.candidate_id }}</td>
+          <td class="num">{{ g.major_axis_px|num }}</td>
+          <td class="num">{{ g.minor_axis_px|num }}</td>
+          <td class="num">{{ g.aspect_ratio|num(2) }}</td>
+          <td class="num">{{ g.area_px|num(1) }}</td>
+          <td>{{ g.measurement_status|lower|replace('_', ' ') }}</td>
+          <td>{{ g.flags or '—' }}</td>
+          <td>{{ g.variety or '—' }}{% if g.variety_confidence %} <span class="muted small">({{ g.variety_confidence|num(2) }})</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted small">Showing {{ detail.grains|length }} of {{ counts.accepted_grains }} accepted grains.</p>
+  {% else %}
+  <p class="empty">Per-grain table not available for this batch.</p>
+  {% endif %}
+</section>
+
+<section class="panel">
   <h2>Governance statuses</h2>
   <dl class="status-list">
     <div><dt>Calibration</dt><dd><span class="pill warn">{{ detail.governance.calibration_status }}</span> physical units: {{ detail.governance.physical_units_available }}</dd></div>
@@ -102,7 +231,7 @@
 
   <h3>Annotated images</h3>
   <div class="gallery">
-    {% for a in detail.artifacts if a.group == 'Annotated images' %}
+    {% for a in detail.artifacts if a.group == 'Annotated images' and a.is_image %}
       <figure>
         <a href="{{ url_for('artifact', batch_id=detail.batch_id, relative_path=a.rel_path) }}">
           <img src="{{ url_for('artifact', batch_id=detail.batch_id, relative_path=a.rel_path) }}"

@@ -84,6 +84,12 @@ def parse_arguments() -> argparse.Namespace:
         help="Allow overwriting an existing output directory",
     )
 
+    parser.add_argument(
+        "--no-variety",
+        action="store_true",
+        help="Skip the experimental rice-type estimate and the combined findings board",
+    )
+
     return parser.parse_args()
 
 
@@ -207,6 +213,42 @@ def print_summary(context) -> None:
     print("=" * 78 + "\n")
 
 
+def build_and_print_findings(context, variety_enabled: bool) -> None:
+    """Assemble the findings package and print where the images and estimate are."""
+    try:
+        from src.pipeline.findings import build_findings
+
+        findings = build_findings(
+            output_dir=context.output_dir,
+            manifest=context.to_manifest_dict(),
+            variety_enabled=variety_enabled,
+        )
+    except Exception as exc:  # findings are supplementary, never fatal
+        print(f"[warning] findings package could not be generated: {exc}")
+        return
+
+    def _absolute(relative):
+        return str((context.output_dir / relative).resolve()) if relative else "not available"
+
+    variety = findings.get("variety") or {}
+    print(" " + "-" * 78)
+    print(" FINDINGS PACKAGE:")
+    print(f"   Uploaded photograph:      {_absolute(findings.get('original_image'))}")
+    print(f"   Final annotated output:   {_absolute(findings.get('annotated_image'))}")
+    print(f"   Combined findings board:  {_absolute(findings.get('findings_board'))}")
+    if variety.get("dominant_variety"):
+        print(
+            f"   Rice type (experimental): {variety['dominant_variety']} "
+            f"({round((variety.get('share') or 0) * 100)}% of "
+            f"{variety.get('grains_predicted', 0)} grains, "
+            f"mean confidence {variety.get('mean_confidence')})"
+        )
+        print("   Variety caveat:           experimental, not validated for batch photographs")
+    else:
+        print(f"   Rice type (experimental): not available ({variety.get('status', 'DISABLED')})")
+    print(" " + "-" * 78)
+
+
 def main() -> int:
     """CLI execution entry point."""
     print_banner()
@@ -235,6 +277,7 @@ def main() -> int:
             reference_diameter_mm=args.reference_diameter_mm,
         )
         print_summary(context)
+        build_and_print_findings(context, variety_enabled=not args.no_variety)
         return 0
 
     except PipelineError as p_err:
