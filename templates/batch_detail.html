@@ -5,6 +5,7 @@
 {% set f = detail.findings %}
 {% set counts = detail.candidate_counts %}
 {% set variety = f.variety if f else None %}
+{% set grains = detail.grains %}
 
 <section class="panel">
   <div class="panel-head">
@@ -203,45 +204,89 @@
     to get per-grain findings in millimetres. No coin diameter is ever assumed.
   </p>
   {% endif %}
-  {% if detail.grains %}
-  <div class="table-scroll">
-    <table class="data-table compact">
-      <thead>
-        <tr>
-          <th>Grain</th>
-          <th class="num">Length {{ detail.measurement_unit }}</th>
-          <th class="num">Width {{ detail.measurement_unit }}</th>
-          <th class="num">Aspect</th>
-          <th class="num">Area {{ 'mm²' if detail.measurement_unit == 'mm' else 'px²' }}</th>
-          <th>Status</th>
-          <th>Flags</th>
-          <th>Variety (exp.)</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for g in detail.grains %}
-        <tr class="{{ 'flagged' if g.flags else '' }}">
-          <td class="mono">{{ g.candidate_id }}</td>
-          <td class="num">{{ g.length|num(3 if detail.measurement_unit == 'mm' else 2) }}</td>
-          <td class="num">{{ g.width|num(3 if detail.measurement_unit == 'mm' else 2) }}</td>
-          <td class="num">{{ g.aspect_ratio|num(2) }}</td>
-          <td class="num">{{ g.area|num(3 if detail.measurement_unit == 'mm' else 1) }}</td>
-          <td>{{ g.measurement_status|lower|replace('_', ' ') }}</td>
-          <td>{{ g.flags or '—' }}</td>
-          <td>{{ g.variety or '—' }}{% if g.variety_confidence %} <span class="muted small">({{ g.variety_confidence|num(2) }})</span>{% endif %}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+  {% if grains %}
+  <div>
+    <span class="muted small">Click a grain thumbnail to open its crop, variant label and measurements.</span>
+    <div class="table-scroll">
+      <table class="data-table compact per-grain">
+        <thead>
+          <tr>
+            <th></th>
+            <th>Grain</th>
+            <th class="num">Length {{ detail.measurement_unit }}</th>
+            <th class="num">Width {{ detail.measurement_unit }}</th>
+            <th class="num">Aspect</th>
+            <th class="num">Area {{ 'mm²' if detail.measurement_unit == 'mm' else 'px²' }}</th>
+            <th>Status</th>
+            <th>Flags</th>
+            <th>Variety (exp.)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for g in grains %}
+          <tr class="{{ 'flagged' if g.flags else '' }}">
+            <td>
+              {% if g.thumbnail %}
+              <a class="grain-thumb" data-cid="{{ g.candidate_id }}" data-c="false" data-img-src="{{ url_for('artifact', batch_id=detail.batch_id, relative_path=g.thumbnail) }}" data-name="{{ g.thumbnail_caption|e }}">
+                <img src="{{ url_for('artifact', batch_id=detail.batch_id, relative_path=g.thumbnail) }}"
+                     alt="{{ g.candidate_id }}"/>
+              </a>
+              {% else %}
+              <span class="grain-id mono">{{ g.candidate_id }}</span>
+              {% endif %}
+            </td>
+            <td class="mono">{{ g.candidate_id }}</td>
+            <td class="num">{{ g.length|num(3 if detail.measurement_unit == 'mm' else 2) }}</td>
+            <td class="num">{{ g.width|num(3 if detail.measurement_unit == 'mm' else 2) }}</td>
+            <td class="num">{{ g.aspect_ratio|num(2) }}</td>
+            <td class="num">{{ g.area|num(3 if detail.measurement_unit == 'mm' else 1) }}</td>
+            <td>{{ g.measurement_status|lower|replace('_', ' ') }}</td>
+            <td>{{ g.flags or '—' }}</td>
+            <td>{{ g.variety or '—' }}{% if g.variety_confidence %} <span class="muted small">({{ g.variety_confidence|num(2) }})</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if detail.measurement_unit == 'mm' %}
+    <p class="muted small">
+      Showing {{ grains|length }} of {{ counts.accepted_grains }} accepted grains.
+      Millimetre table also exported as
+      <code>{{ (f.per_grain_mm_table if f and f.per_grain_mm_table else 'per_grain_measurements_mm.csv') }}</code>.
+    </p>
+    {% else %}
+    <p class="muted small">
+      Showing {{ grains|length }} of {{ counts.accepted_grains }} accepted grains.
+    </p>
+    {% endif %}
   </div>
-  <p class="muted small">
-    Showing {{ detail.grains|length }} of {{ counts.accepted_grains }} accepted grains.
-    {% if detail.measurement_unit == 'mm' %}Millimetre table also exported as
-    <code>per_grain_measurements_mm.csv</code>.{% endif %}
-  </p>
   {% else %}
   <p class="empty">Per-grain table not available for this batch.</p>
   {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Per-grain crop viewer</h2>
+  <div class="grain-modal" id="grainModal" hidden>
+    <div class="grain-modal-panel">
+      <button class="grain-modal-close" id="grainModalClose" aria-label="Close">×</button>
+      <h3 class="mono" id="grainModalTitle">Loading…</h3>
+      <img id="grainModalImage" src="" alt="">
+      <div class="grain-modal-meta">
+        <div><strong>Variant (experimental):</strong> <span id="grainModalVariant">—</span></div>
+        <div><strong>Confidence:</strong> <span id="grainModalConfidence">—</span></div>
+        <div class="grain-modal-stats">
+          <div><strong>Length:</strong> <span id="grainModalLength">—</span></div>
+          <div><strong>Width:</strong> <span id="grainModalWidth">—</span></div>
+          <div><strong>Aspect:</strong> <span id="grainModalAspect">—</span></div>
+          <div><strong>Area:</strong> <span id="grainModalArea">—</span></div>
+        </div>
+        <div class="grain-modal-status">
+          <strong>Status:</strong> <span id="grainModalStatus">—</span>
+        </div>
+      </div>
+    </div>
+  </div>
 </section>
 
 <section class="panel">
@@ -307,3 +352,60 @@
   </ul>
 </section>
 {% endblock %}
+
+<script>
+(function () {
+  "use strict";
+  var modal = document.getElementById("grainModal");
+  var openBtn = document.querySelectorAll(".grain-thumb");
+  var closeBtn = document.getElementById("grainModalClose");
+
+  function openModal(src, caption, nameOrId) {
+    if (!modal || !openBtn.length) return;
+    document.getElementById("grainModalTitle").textContent = caption || nameOrId || "Grain crop";
+    var img = document.getElementById("grainModalImage");
+    var srcAttr = src || img.getAttribute("src") || "";
+    img.setAttribute("src", srcAttr);
+    img.setAttribute("alt", caption || nameOrId || "Grain crop");
+    var varEl = document.getElementById("grainModalVariant");
+    var confEl = document.getElementById("grainModalConfidence");
+    var lenEl = document.getElementById("grainModalLength");
+    var wEl = document.getElementById("grainModalWidth");
+    var aEl = document.getElementById("grainModalAspect");
+    var areaEl = document.getElementById("grainModalArea");
+    var statusEl = document.getElementById("grainModalStatus");
+    var field = function (el, text) { if (el) el.textContent = text || "—"; };
+    field(varEl, "");
+    field(confEl, "");
+    field(lenEl, "");
+    field(wEl, "");
+    field(aEl, "");
+    field(areaEl, "");
+    field(statusEl, "");
+    modal.hidden = false;
+    btn = null;
+    var e = new CustomEvent("grainModalOpen", { bubbles: true });
+    modal.dispatchEvent(e);
+  }
+
+  openBtn.forEach(function (btn) {
+    btn.addEventListener("click", function (evt) {
+      evt.preventDefault();
+      var src = btn.getAttribute("data-img-src") || "";
+      var cap = btn.getAttribute("data-name") || btn.getAttribute("data-cid") || "";
+      openModal(src, cap, cap);
+    });
+  });
+
+  if (closeBtn) {
+    closeBtn.addEventListener("click", function () {
+      modal.hidden = true;
+    });
+  }
+  if (modal) {
+    modal.addEventListener("click", function (evt) {
+      if (evt.target === modal) modal.hidden = true;
+    });
+  }
+})();
+</script>

@@ -1,12 +1,4 @@
-"""Phase 6.7.7 — operator findings package.
-
-Turns a completed batch into something a human can read at a glance:
-
-* the uploaded photograph and the final annotated image, side by side;
-* an experimental rice-type estimate derived from per-grain predictions;
-* the measured findings (counts, length statistics, review and outlier grains,
-  governance statuses);
-* a single downloadable "findings board" PNG combining all of the above.
+"""Phase 6.7.7 — operator findings package: uploaded/annotated images, experimental variety estimate, findings board PNG and JSON summary.
 
 Governance: the variety estimate is computed *after* the pipeline has finished,
 from a separate CSV, and is labelled experimental everywhere. It never enters the
@@ -19,15 +11,17 @@ import csv
 import json
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from src.pipeline.units import (
-    MM_TABLE,
     calibration_factor,
     convert_grain_rows,
     convert_length_statistics,
     format_mm_table,
+    mm_value,
+    PER_GRAIN_DIR,
 )
+
 from src.variety_classifier.adapter import (
     DISABLED,
     DOMAIN_SHIFT_NOTE,
@@ -44,12 +38,22 @@ ANNOTATED_CANDIDATES = (
     "images/m6_6_annotated_grain_analysis.png",
     "images/annotated_grain_analysis.png",
 )
-
 GRAIN_TABLE = "exports/m6_5_individual_grain_analysis.csv"
 VARIETY_TABLE = "exports/experimental_variety_predictions.csv"
-MM_TABLE_HEADER = ("candidate_id", "length_mm", "width_mm", "area_mm2", "perimeter_mm", "aspect_ratio", "measurement_status")
+MM_TABLE = "exports/per_grain_measurements_mm.csv"
+PER_GRAIN_DIR = "per_grain_images"
 FINDINGS_JSON = "exports/findings_summary.json"
 FINDINGS_BOARD = "images/m6_7_findings_board.png"
+
+MM_TABLE_HEADER = (
+    "candidate_id",
+    "length_mm",
+    "width_mm",
+    "area_mm2",
+    "perimeter_mm",
+    "aspect_ratio",
+    "measurement_status",
+)
 
 VARIETY_CAVEAT = (
     "Rice type is an experimental classifier estimate, not a validated "
@@ -58,7 +62,6 @@ VARIETY_CAVEAT = (
 )
 
 
-# --------------------------------------------------------------------- helpers
 def _first_existing(base: Path, candidates) -> Optional[Path]:
     for relative in candidates:
         path = base / relative
@@ -94,6 +97,18 @@ def _is_true(value: Any) -> bool:
     return str(value).strip().lower() == "true"
 
 
+def _write_csv_rows(
+    path: Path,
+    fieldnames: Iterable[str],
+    rows: Iterable[Dict[str, Any]],
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(fieldnames))
+        writer.writeheader()
+        writer.writerows(list(rows))
+
+
 # ------------------------------------------------------------ variety summary
 def summarize_variety(
     rows: List[Dict[str, str]], status_if_empty: str = DISABLED
@@ -124,7 +139,9 @@ def summarize_variety(
     counts = Counter(str(row["variety"]) for row in predicted)
     dominant, dominant_count = counts.most_common(1)[0]
 
-    confidences = [c for c in (_as_float(row.get("confidence")) for row in predicted) if c is not None]
+    confidences = [
+        c for c in (_as_float(row.get("confidence")) for row in predicted) if c is not None
+    ]
     agreements = [
         str(row.get("probe_agreement")).strip().lower()
         for row in predicted
@@ -152,45 +169,202 @@ def summarize_variety(
     return summary
 
 
+# ------------------------------------------------------------------- grain thumbnails
+def _draw_label_on_thumb(
+    image_rgb: Any,
+    label: str,
+    confidence: Optional[float],
+    *,
+    font_scale: float = 0.55,
+    thickness: int = 2,
+) -> Any:
+    """Draw a variety + confidence label on a RGB thumb and return a BGR frame."""
+    import cv2
+
+    frame = cv2.cvtColor(__import__("numpy").asarray(image_rgb), cv2.COLOR_RGB2BGR)
+    h, w = frame.shape[:2]
+    label_text = str(label)
+    if confidence is not None:
+        try:
+            label_text = f"{label} ({float(confidence):.2f})"
+        except (TypeError, ValueError):
+            pass
+
+    (t_width, t_height), baseline = cv2.getTextSize(
+        label_text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, thickness
+    )
+    pad_x = 6
+    pad_y = 4
+    box_h = t_height + pad_y * 2 + (baseline if baseline else 0)
+    x0 = 6
+    y0 = h - box_h
+    if y0 < 0:
+        y0 = 0
+
+    cv2.rectangle(
+        frame,
+        (x0, y0),
+        (x0 + t_width + pad_x * 2, y0 + box_h + pad_y),
+        (244, 247, 252),
+        thickness=cv2.FILLED,
+    )
+    cv2.rectangle(
+        frame,
+        (x0, y0),
+        (x0 + t_width + pad_x * 2, y0 + box_h + pad_y),
+        (36, 130, 97),
+        thickness=1,
+    )
+    cv2.putText(
+        frame,
+        label_text,
+        (x0 + pad_x, y0 + t_height + pad_y),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        font_scale,
+        (20, 107, 77),
+        thickness=thickness,
+    )
+    return frame
+
+
+def render_per_grain_thumbnails(
+    annotated_path: Optional[Path],
+    variety_by_id: Dict[str, Dict[str, str]],
+    base: Path,
+    *,
+    out_dir_name: str = PER_GRAIN_DIR,
+    thumb_width: int = 170,
+) -> Dict[str, str]:
+    """Cut one thumbnail per labelled grain from the annotated output and label it.
+
+    Returns ``{candidate_id: relative_path}`` for the thumbnails that were written.
+    
+    The bbox is taken from ``variety_by_id`` when present; otherwise it is read from the
+    per-grain measurement CSV (``GRAIN_TABLE``) by candidate id, which always carries the
+    segmentation bbox.
+    """
+    out_dir = base / out_dir_name
+    thumbnails: Dict[str, str] = {}
+
+    if annotated_path is None or not annotated_path.is_file():
+        return thumbnails
+
+    import csv
+    import cv2
+    import numpy as np
+
+    full = cv2.imread(str(annotated_path), cv2.IMREAD_COLOR)
+    if full is None:
+        return thumbnails
+    h, w = full.shape[:2]
+
+    # Optional bbox lookup from the grain measurement table when the variety map has none.
+    grain_bbox_by_id: Dict[str, Dict[str, int]] | None = None
+    grain_table_path = base / GRAIN_TABLE
+    if grain_table_path.is_file():
+        try:
+            with grain_table_path.open(newline="", encoding="utf-8") as handle:
+                reader = csv.DictReader(handle)
+                for g_row in reader:
+                    cid = str(g_row.get("candidate_id", ""))
+                    try:
+                        grain_bbox_by_id[cid] = {
+                            "bbox_x": int(round(float(g_row.get("bbox_x", 0)))),
+                            "bbox_y": int(round(float(g_row.get("bbox_y", 0)))),
+                            "bbox_w": max(1, int(round(float(g_row.get("bbox_w", 1))))),
+                            "bbox_h": max(1, int(round(float(g_row.get("bbox_h", 1))))),
+                        }
+                    except (TypeError, ValueError):
+                        continue
+        except Exception:
+            grain_bbox_by_id = None
+
+    for candidate_id, row in sorted(variety_by_id.items()):
+        if str(row.get("status", "")).upper() != PREDICTED and not row.get("variety"):
+            continue
+
+        # Prefer bbox in the variety map; fall back to the grain measurement table.
+        try:
+            if row.get("bbox_x") is not None and str(row.get("bbox_x", "")).strip() != "":
+                x = max(0, int(round(float(row.get("bbox_x", 0)))))
+                y = max(0, int(round(float(row.get("bbox_y", 0)))))
+                bw = max(1, int(round(float(row.get("bbox_w", 1)))))
+                bh = max(1, int(round(float(row.get("bbox_h", 1)))))
+            elif grain_bbox_by_id and candidate_id in grain_bbox_by_id:
+                gb = grain_bbox_by_id[candidate_id]
+                x, y, bw, bh = gb["bbox_x"], gb["bbox_y"], gb["bbox_w"], gb["bbox_h"]
+            else:
+                continue
+        except (TypeError, ValueError):
+            continue
+
+        x1 = min(w, x + bw)
+        y1 = min(h, y + bh)
+        crop = full[y:y1, x:x1]
+        if crop.size == 0:
+            continue
+
+        scale = thumb_width / max(1, crop.shape[1])
+        thumb_h = max(1, int(round(crop.shape[0] * scale)))
+        thumb = cv2.resize(crop, (thumb_width, thumb_h), interpolation=cv2.INTER_AREA)
+
+        confidence: Optional[float] = None
+        try:
+            confidence = float(row.get("confidence"))
+        except (TypeError, ValueError):
+            confidence = None
+
+        labeled = _draw_label_on_thumb(
+            cv2.cvtColor(thumb, cv2.COLOR_BGR2RGB),
+            row.get("variety", ""),
+            confidence,
+        )
+
+        dest = out_dir / f"{candidate_id}.png"
+        cv2.imwrite(str(dest), labeled)
+        if dest.is_file():
+            thumbnails[candidate_id] = f"{out_dir_name}/{dest.name}"
+
+    return thumbnails
+
+
 # ------------------------------------------------------------------- board art
 def _load_rgb(path: Optional[Path]):
     """Load an image as RGB for display, or ``None`` when unreadable."""
     if path is None or not Path(path).is_file():
         return None
-    try:
-        import cv2
+    import cv2
 
-        image = cv2.imread(str(path), cv2.IMREAD_COLOR)
-        if image is None:
-            return None
-        return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-    except Exception:
+    image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    if image is None:
         return None
+    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
 
 def _board_lines(findings: Dict[str, Any]) -> List[tuple]:
     """(text, fontsize, colour) rows drawn on the findings board."""
     counts = findings.get("candidate_counts") or {}
     stats = findings.get("length_statistics") or {}
+    mm_stats = findings.get("length_statistics_mm") or {}
     variety = findings.get("variety") or {}
-    if findings.get("measurement_unit") == "mm" and findings.get("length_statistics_mm"):
-        mm = findings["length_statistics_mm"]
+    unit = mm_stats.get("unit") or stats.get("unit") or "px"
+
+    if unit == "mm" and mm_stats:
         stats = {
-            "mean_px": mm.get("mean_mm"),
-            "median_px": mm.get("median_mm"),
-            "std_px": mm.get("std_mm"),
-            "cv_percent": mm.get("cv_percent"),
-            "min_px": mm.get("min_mm"),
-            "max_px": mm.get("max_mm"),
+            "mean_px": mm_stats.get("mean_mm"),
+            "median_px": mm_stats.get("median_mm"),
+            "std_px": mm_stats.get("std_mm"),
+            "cv_percent": mm_stats.get("cv_percent"),
+            "min_px": mm_stats.get("min_mm"),
+            "max_px": mm_stats.get("max_mm"),
         }
-        unit = "mm"
     else:
         unit = stats.get("unit") or "px"
 
     if variety.get("dominant_variety"):
         variety_line = (
             f"RICE TYPE (experimental): {variety['dominant_variety']}   "
-            f"|   {round((variety.get('share') or 0) * 100)}% of "
+            f"|   {round((variety.get('share', 0) or 0) * 100)}% of "
             f"{variety.get('grains_predicted', 0)} grains   "
             f"|   mean confidence {variety.get('mean_confidence')}"
         )
@@ -198,25 +372,41 @@ def _board_lines(findings: Dict[str, Any]) -> List[tuple]:
         variety_line = f"RICE TYPE (experimental): not available ({variety.get('status', 'DISABLED')})"
 
     def num(value, digits=2):
-        return "-" if value is None else f"{float(value):.{digits}f}"
+        return "—" if value is None else f"{float(value):.{digits}f}"
 
     return [
-        (f"GRAINS:  {counts.get('total_candidates', 0)} detected  |  "
-         f"{counts.get('accepted_grains', 0)} accepted  |  "
-         f"{counts.get('rejected_candidates', 0)} rejected (too small)  |  "
-         f"{counts.get('measured_grains', 0)} measured  |  "
-         f"{counts.get('review_required_grains', 0)} need review  |  "
-         f"{counts.get('outlier_grains', 0)} outlier", 10.5, "#14201c"),
-        (f"LENGTH ({unit}):  mean {num(stats.get('mean_px'))}  |  median {num(stats.get('median_px'))}"
-         f"  |  SD {num(stats.get('std_px'))}  |  CV {num(stats.get('cv_percent'))}%"
-         f"  |  range {num(stats.get('min_px'))}-{num(stats.get('max_px'))}", 10.5, "#14201c"),
-        (f"CALIBRATION: {findings.get('calibration_status')}  |  "
-         f"VALIDATION: {findings.get('validation_status')}  |  "
-         f"CATEGORIZATION: {findings.get('categorization_status')}", 10.5, "#4b5f57"),
+        (
+            f"GRAINS:  {counts.get('total_candidates', 0)} detected  |  "
+            f"{counts.get('accepted_grains', 0)} accepted  |  "
+            f"{counts.get('rejected_candidates', 0)} rejected (too small)  |  "
+            f"{counts.get('measured_grains', 0)} measured  |  "
+            f"{counts.get('review_required_grains', 0)} need review  |  "
+            f"{counts.get('outlier_grains', 0)} outlier",
+            10.5,
+            "#14201c",
+        ),
+        (
+            f"LENGTH ({unit}):  mean {num(stats.get('mean_px'))}  |  median {num(stats.get('median_px'))}"
+            f"  |  SD {num(stats.get('std_px'))}  |  CV {num(stats.get('cv_percent'))}%"
+            f"  |  range {num(stats.get('min_px'))}-{num(stats.get('max_px'))}",
+            10.5,
+            "#14201c",
+        ),
+        (
+            f"CALIBRATION: {findings.get('calibration_status')}  |  "
+            f"VALIDATION: {findings.get('validation_status')}  |  "
+            f"CATEGORIZATION: {findings.get('categorization_status')}",
+            10.5,
+            "#4b5f57",
+        ),
         (variety_line, 10.5, "#1f6b4d"),
         (VARIETY_CAVEAT, 8.6, "#8a5a00"),
-        ("Pixel units unless a user-confirmed coin diameter was supplied. No commercial grading, "
-         "no defect claims, no status upgrades.", 8.6, "#4b5f57"),
+        (
+            "Pixel units unless a user-confirmed coin diameter was supplied. No commercial grading, "
+            "no defect claims, no status upgrades.",
+            8.6,
+            "#4b5f57",
+        ),
     ]
 
 
@@ -230,6 +420,8 @@ def render_findings_board(
     """Render the combined findings board PNG (photograph + result + findings)."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
+    from matplotlib.patches import Rectangle
+    import numpy as np
 
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -240,7 +432,7 @@ def render_findings_board(
 
     panels = (
         (grid[0, 0], _load_rgb(original_path), "Uploaded photograph"),
-        (grid[0, 1], _load_rgb(annotated_path), "Final output - detected grains & measurements"),
+        (grid[0, 1], _load_rgb(annotated_path), "Final output — detected grains & measurements"),
     )
     for spec, image, title in panels:
         axis = figure.add_subplot(spec)
@@ -254,8 +446,14 @@ def render_findings_board(
             axis.imshow(image)
         else:
             axis.text(
-                0.5, 0.5, "image unavailable", ha="center", va="center",
-                fontsize=10, color="#4b5f57", transform=axis.transAxes,
+                0.5,
+                0.5,
+                "image unavailable",
+                ha="center",
+                va="center",
+                fontsize=10,
+                color="#4b5f57",
+                transform=axis.transAxes,
             )
 
     text_axis = figure.add_subplot(grid[1, :])
@@ -263,28 +461,37 @@ def render_findings_board(
     text_axis.set_xlim(0, 1)
     text_axis.set_ylim(0, 1)
     text_axis.add_patch(
-        __import__("matplotlib.patches", fromlist=["Rectangle"]).Rectangle(
-            (0, 0), 1, 1, facecolor="#f7faf8", edgecolor="#d9e2dc"
-        )
+        Rectangle((0, 0), 1, 1, facecolor="#f7faf8", edgecolor="#d9e2dc")
     )
 
     cursor = 0.93
     for text, size, colour in _board_lines(findings):
         text_axis.text(
-            0.012, cursor, text, fontsize=size, color=colour, va="top", ha="left",
-            family="DejaVu Sans", transform=text_axis.transAxes,
+            0.012,
+            cursor,
+            text,
+            fontsize=size,
+            color=colour,
+            va="top",
+            ha="left",
+            transform=text_axis.transAxes,
         )
         cursor -= 0.165
 
     figure.text(
-        0.012, 0.975,
-        f"Batch findings - {findings.get('batch_id', '')}",
-        fontsize=15, fontweight="bold", color="#14201c",
+        0.012,
+        0.975,
+        f"Batch findings — {findings.get('batch_id', '')}",
+        fontsize=15,
+        fontweight="bold",
+        color="#14201c",
     )
     figure.text(
-        0.012, 0.955,
+        0.012,
+        0.955,
         f"Photograph: {findings.get('image_filename', '')}",
-        fontsize=9, color="#4b5f57",
+        fontsize=9,
+        color="#4b5f57",
     )
 
     figure.savefig(destination, dpi=dpi, facecolor="white", bbox_inches="tight")
@@ -315,16 +522,11 @@ def build_findings(
     # Millimetre view: available only with an explicit, recorded calibration.
     factor = calibration_factor(manifest)
     mm_table_path: Optional[Path] = None
+    mm_rows: List[Dict[str, Any]] = []
     if factor is not None:
         mm_rows = format_mm_table(convert_grain_rows(grain_rows, factor))
         mm_table_path = base / MM_TABLE
-        mm_table_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(mm_table_path, "w", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(
-                handle, fieldnames=list(mm_rows[0].keys()) if mm_rows else list(MM_TABLE_HEADER)
-            )
-            writer.writeheader()
-            writer.writerows(mm_rows)
+        _write_csv_rows(mm_table_path, list(mm_rows[0].keys()) if mm_rows else list(MM_TABLE_HEADER), mm_rows)
 
     review_grains = [
         row.get("candidate_id", "")
@@ -340,11 +542,11 @@ def build_findings(
     original_path = _first_existing(base, ORIGINAL_CANDIDATES)
     annotated_path = _first_existing(base, ANNOTATED_CANDIDATES)
 
-    # Experimental variety estimate — computed after the batch is complete.
-    attachment: Dict[str, Any] = {}
-    if not variety_enabled:
-        variety = summarize_variety([], status_if_empty=DISABLED)
-    else:
+    # Per-grain labeled thumbnails: cut from the annotated output image, with the
+    # estimated variety + confidence taped on. Available only when the annotated
+    # image and per-grain variety predictions both exist.
+    variety_by_id: Dict[str, Dict[str, str]] = {}
+    if variety_enabled:
         active_adapter = adapter or VarietyClassifierAdapter(enabled=True)
         if active_adapter.available() and original_path is not None:
             try:
@@ -355,7 +557,8 @@ def build_findings(
                     output_csv=base / VARIETY_TABLE,
                     max_grains=max_grains,
                 )
-                variety = summarize_variety(_read_rows(base / VARIETY_TABLE))
+                variety_by_id = {cid: row for cid, row in _read_rows(base / VARIETY_TABLE).items()}
+                variety = summarize_variety(variety_by_id)
                 variety["attachment"] = attachment
             except Exception as exc:  # pragma: no cover - defensive
                 variety = summarize_variety([], status_if_empty=NOT_EVALUABLE)
@@ -366,6 +569,19 @@ def build_findings(
                 "Classifier enabled but its model files (or the photograph copy) "
                 "are unavailable; no estimate was produced."
             )
+    else:
+        variety = summarize_variety([], status_if_empty=DISABLED)
+
+    per_grain_images: Dict[str, str] = {}
+    if annotated_path is not None and variety_by_id:
+        try:
+            per_grain_images = render_per_grain_thumbnails(annotated_path, variety_by_id, base)
+        except Exception as exc:  # pragma: no cover - defensive
+            # Thumbnails are an additive artifact; a failure here must not lose the rest
+            # of the findings package.
+            per_grain_images = {}
+            variety.setdefault("note", "").rstrip()
+            variety["note"] = (variety.get("note") or "") + f" | Per-grain thumbnail render failed: {exc}"
 
     findings: Dict[str, Any] = {
         "batch_id": manifest.get("batch_id", ""),
@@ -385,7 +601,9 @@ def build_findings(
         ),
         "measurement_unit": "mm" if factor is not None else "px",
         "pixels_per_mm": round(factor, 6) if factor is not None else None,
-        "per_grain_mm_table": _relative(base, mm_table_path),
+        "per_grain_mm_table": _relative(base, mm_table_path) if mm_table_path else None,
+        "per_grain_image_dir": PER_GRAIN_DIR if per_grain_images else None,
+        "per_grain_images": per_grain_images,
         "variety": variety,
         "review_required_grains": review_grains,
         "outlier_grains": outlier_grains,

@@ -29,6 +29,8 @@ MM_COLUMNS = (
     "measurement_status",
 )
 
+PER_GRAIN_DIR = "per_grain_images"
+
 
 def calibration_factor(manifest: Dict[str, Any]) -> Optional[float]:
     """Return the recorded ``pixels_per_mm`` factor, or ``None`` when uncalibrated.

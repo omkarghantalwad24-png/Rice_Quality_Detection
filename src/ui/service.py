@@ -26,7 +26,7 @@ from src.batch_manager.compare import ComparisonResult, compare_batches
 from src.batch_manager.registry import BatchRegistry, BatchSummary
 from src.batch_manager.store import BatchStore, BatchStoreError
 from src.pipeline.findings import FINDINGS_JSON, build_findings
-from src.pipeline.units import calibration_factor, mm_value
+from src.pipeline.units import calibration_factor, mm_value, PER_GRAIN_DIR
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_STORE_ROOT = REPO_ROOT / "artifacts" / "batches"
@@ -41,12 +41,9 @@ GOVERNANCE_BANNER = (
     "application. No commercial grading and no defect claims are produced."
 )
 
-_IMAGE_MAGIC = (
-    (b"\xff\xd8\xff", "JPEG"),
-    (b"\x89PNG\r\n\x1a\n", "PNG"),
-    (b"BM", "BMP"),
-    (b"II*\x00", "TIFF"),
-    (b"MM\x00*", "TIFF"),
+GRAIN_TABLE_HEADER = (
+    "candidate_id,measurement_status,major_axis_px,minor_axis_px,aspect_ratio,"
+    "area_px,perimeter_px,measurement_review_required,is_statistical_outlier"
 )
 
 
@@ -88,29 +85,6 @@ class AnalysisService:
     def get_summary(self, batch_id: str) -> Optional[BatchSummary]:
         return self.registry.get(batch_id)
 
-    def batch_detail(self, batch_id: str) -> Dict[str, Any]:
-        """Everything the detail page needs, read straight from the batch dir."""
-        manifest = self.store.load_manifest(batch_id)
-        summary = self.get_summary(batch_id)
-        export = self.store.load_export_json(batch_id)
-        factor = calibration_factor(manifest)
-        return {
-            "batch_id": batch_id,
-            "findings": self.findings(batch_id),
-            "grains": self.grain_table(batch_id),
-            "measurement_unit": "mm" if factor else "px",
-            "pixels_per_mm": round(factor, 6) if factor else None,
-            "summary": summary.to_dict() if summary else None,
-            "manifest": manifest,
-            "governance": manifest.get("governance_statuses", {}),
-            "candidate_counts": manifest.get("candidate_counts", {}),
-            "population_statistics": manifest.get("population_statistics", {}),
-            "export": export,
-            "artifacts": self.list_artifacts(batch_id),
-            "warnings": manifest.get("warnings", []),
-            "errors": manifest.get("errors", []),
-        }
-
     def findings(self, batch_id: str) -> Optional[Dict[str, Any]]:
         """Load the persisted findings package, if the batch has one."""
         path = self.store.artifact_path(batch_id, FINDINGS_JSON)
@@ -122,7 +96,11 @@ class AnalysisService:
             return None
 
     def grain_table(self, batch_id: str, limit: int = 200) -> List[Dict[str, Any]]:
-        """Per-grain measurements in millimetres when calibrated, else pixels."""
+        """Per-grain measurements in millimetres when calibrated, else pixels.
+
+        Each row additionally carries a per-grain labeled thumbnail (cut from the
+        annotated output image) when one exists for that grain.
+        """
         grain_path = self.store.artifact_path(
             batch_id, "exports/m6_5_individual_grain_analysis.csv"
         )
@@ -134,6 +112,8 @@ class AnalysisService:
         except Exception:
             factor = None
         unit = "mm" if factor else "px"
+
+        per_grain_images = self.findings(batch_id).get("per_grain_images", {}) if factor else {}
 
         variety_by_id: Dict[str, Dict[str, str]] = {}
         variety_path = self.store.artifact_path(
@@ -157,36 +137,73 @@ class AnalysisService:
                 if str(row.get("is_statistical_outlier")).lower() == "true":
                     flags.append("outlier")
                 length_mm = mm_value(row.get("major_axis_px"), factor)
-                rows.append(
-                    {
-                        "candidate_id": candidate_id,
-                        "measurement_status": row.get("measurement_status", ""),
-                        "major_axis_px": row.get("major_axis_px", ""),
-                        "minor_axis_px": row.get("minor_axis_px", ""),
-                        "aspect_ratio": row.get("aspect_ratio", ""),
-                        "area_px": row.get("area_px", ""),
-                        # Display values in the batch's reporting unit.
-                        "unit": unit,
-                        "length": (
-                            round(length_mm, 3)
-                            if length_mm is not None
-                            else row.get("major_axis_px", "")
-                        ),
-                        "width": (
-                            round(mm_value(row.get("minor_axis_px"), factor), 3)
-                            if factor
-                            else row.get("minor_axis_px", "")
-                        ),
-                        "area": (
-                            round(mm_value(row.get("area_px"), factor, squared=True), 3)
-                            if factor
-                            else row.get("area_px", "")
-                        ),
-                        "flags": ", ".join(flags),
-                        "variety": prediction.get("variety") or "",
-                        "variety_confidence": prediction.get("confidence") or "",
-                    }
-                )
+                width_mm = mm_value(row.get("minor_axis_px"), factor)
+                area_mm2 = mm_value(row.get("area_px"), factor, squared=True)
+
+                row_data: Dict[str, Any] = {
+                    "candidate_id": candidate_id,
+                    "measurement_status": row.get("measurement_status", ""),
+                    "major_axis_px": row.get("major_axis_px", ""),
+                    "minor_axis_px": row.get("minor_axis_px", ""),
+                    "aspect_ratio": row.get("aspect_ratio", ""),
+                    "area_px": row.get("area_px", ""),
+                    # Display values in the batch's reporting unit.
+                    "unit": unit,
+                    "length": (
+                        round(length_mm, 3)
+                        if length_mm is not None
+                        else row.get("major_axis_px", "")
+                    ),
+                    "width": (
+                        round(width_mm, 3)
+                        if width_mm is not None
+                        else row.get("minor_axis_px", "")
+                    ),
+                    "area": (
+                        round(area_mm2, 3)
+                        if area_mm2 is not None
+                        else row.get("area_px", "")
+                    ),
+                    "aspect": (
+                        round(float(row.get("aspect_ratio", 0)), 3)
+                        if row.get("aspect_ratio")
+                        else ""
+                    ),
+                    "flags": ", ".join(flags),
+                    "variety": prediction.get("variety") or "",
+                    "variety_confidence": prediction.get("confidence") or "",
+                    "variety_probe": prediction.get("probe_variety") or "",
+                    "variety_probe_agreement": prediction.get("probe_agreement") or "",
+                    "perimeter_mm": (
+                        round(mm_value(row.get("perimeter_px"), factor), 3)
+                        if factor and row.get("perimeter_px")
+                        else (
+                            round(float(row.get("perimeter_px", 0)), 1)
+                            if row.get("perimeter_px")
+                            else ""
+                        )
+                    ),
+                }
+
+                per_grain_image_rel = per_grain_images.get(candidate_id)
+                if per_grain_image_rel:
+                    row_data.update(
+                        {
+                            "thumbnail": per_grain_image_rel,
+                            "thumbnail_caption": (
+                                f"{candidate_id}"
+                                f" · {row_data['variety'] or '?'}"
+                                f" · {row_data['length']} {unit}"
+                                f" × {row_data['width']} {unit}"
+                                f" · area {row_data['area']} {unit}²"
+                                f" · AR {row_data['aspect']}"
+                            ),
+                            "thumbnail_source": "annotated output",
+                        }
+                    )
+
+                rows.append(row_data)
+
         return rows
 
     def list_artifacts(self, batch_id: str) -> List[Dict[str, Any]]:
@@ -200,6 +217,7 @@ class AnalysisService:
             "charts": "Statistical charts",
             "exports": "Data exports",
             "reports": "Reports",
+            PER_GRAIN_DIR: "Per-grain crops",
         }
         artifacts: List[Dict[str, Any]] = []
         for directory, label in groups.items():
@@ -219,6 +237,13 @@ class AnalysisService:
                         }
                     )
         return artifacts
+
+    def find_image(self, batch_id: str, rel_path: str) -> Path:
+        sub_path = f"{rel_path}"
+        path = self.store.artifact_path(batch_id, sub_path)
+        if not path.is_file():
+            raise AnalysisServiceError(f"Image not found: {sub_path}")
+        return path
 
     def compare(self, batch_ids: List[str], baseline_id: Optional[str] = None) -> ComparisonResult:
         summaries: List[BatchSummary] = []
@@ -261,7 +286,7 @@ class AnalysisService:
                 )
 
         base_id = batch_id or f"BATCH_{image.stem}"
-        from src.batch_manager.store import BatchStoreError as _StoreErr  # local import keeps API flat
+        from src.batch_manager.store import BatchStoreError as _StoreErr
 
         try:
             resolved_id = self.store.unique_batch_id(base_id)
@@ -303,40 +328,6 @@ class AnalysisService:
             "manifest": manifest,
             "findings": findings,
         }
-
-    def analyze_upload(
-        self,
-        file_storage: Any,
-        reference_diameter_mm: Optional[float] = None,
-        batch_id: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Validate and persist an uploaded photograph, then analyse it."""
-        filename = getattr(file_storage, "filename", "") or "upload"
-        suffix = Path(filename).suffix.lower()
-        if suffix not in ALLOWED_EXTENSIONS:
-            raise AnalysisServiceError(
-                f"Unsupported upload type '{suffix or 'unknown'}'. "
-                f"Supported: {', '.join(sorted(ALLOWED_EXTENSIONS))}"
-            )
-
-        data = file_storage.read()
-        if not data:
-            raise AnalysisServiceError("The uploaded file is empty.")
-        if len(data) > MAX_UPLOAD_BYTES:
-            raise AnalysisServiceError(
-                f"Upload exceeds the {MAX_UPLOAD_BYTES // (1024 * 1024)} MiB limit."
-            )
-        if not any(data.startswith(magic) for magic, _ in _IMAGE_MAGIC):
-            raise AnalysisServiceError(
-                "The uploaded file is not a recognised JPEG/PNG/BMP/TIFF image."
-            )
-
-        stored = self.store.store_upload(filename, data)
-        return self.analyze(
-            image_path=stored,
-            reference_diameter_mm=reference_diameter_mm,
-            batch_id=batch_id or f"BATCH_{Path(filename).stem}",
-        )
 
     # --------------------------------------------------------------- variety
     @property

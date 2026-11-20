@@ -14,7 +14,8 @@ htmlcov/
 env/
 venv/
 ENV/
-
+artifacts/
+.freebuff/
 # Large model artifacts and temporary checkpoints
 artifacts/models/*.pt
 artifacts/models/*.pth
@@ -26,3 +27,5 @@ artifacts/models/*.h5
 Thumbs.db
 .vscode/
 .idea/
+Dataset/
+data/
