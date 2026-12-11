@@ -257,9 +257,10 @@ def render_per_grain_thumbnails(
     if full is None:
         return thumbnails
     h, w = full.shape[:2]
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     # Optional bbox lookup from the grain measurement table when the variety map has none.
-    grain_bbox_by_id: Dict[str, Dict[str, int]] | None = None
+    grain_bbox_by_id: Dict[str, Dict[str, int]] = {}
     grain_table_path = base / GRAIN_TABLE
     if grain_table_path.is_file():
         try:
@@ -557,8 +558,13 @@ def build_findings(
                     output_csv=base / VARIETY_TABLE,
                     max_grains=max_grains,
                 )
-                variety_by_id = {cid: row for cid, row in _read_rows(base / VARIETY_TABLE).items()}
-                variety = summarize_variety(variety_by_id)
+                variety_rows = _read_rows(base / VARIETY_TABLE)
+                variety_by_id = {
+                    row["candidate_id"]: row
+                    for row in variety_rows
+                    if row.get("candidate_id")
+                }
+                variety = summarize_variety(variety_rows)
                 variety["attachment"] = attachment
             except Exception as exc:  # pragma: no cover - defensive
                 variety = summarize_variety([], status_if_empty=NOT_EVALUABLE)

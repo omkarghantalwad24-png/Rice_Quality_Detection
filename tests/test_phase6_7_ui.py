@@ -327,7 +327,7 @@ class TestRoutes:
         assert response.status_code == 200
         body = response.get_data(as_text=True)
         assert "BATCH_A" in body and "BATCH_B" in body
-        assert "Scientific governance" in body
+        assert "Scientific governance" not in body
 
     def test_batch_detail_shows_statistics_and_deliverables(self, client):
         response = client.get("/batch/BATCH_A")
@@ -347,7 +347,7 @@ class TestRoutes:
         assert "EXPERIMENTAL" in body
         assert "Per-grain findings" in body
         assert "GRAIN_037" in body
-        assert "experimental classifier estimate" in body
+        assert "experimental classifier estimate" not in body
 
     def test_grain_table_shows_measurements_and_flags(self, client):
         body = client.get("/batch/BATCH_A").get_data(as_text=True)

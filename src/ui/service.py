@@ -41,6 +41,14 @@ GOVERNANCE_BANNER = (
     "application. No commercial grading and no defect claims are produced."
 )
 
+_IMAGE_MAGIC = (
+    (b"\xff\xd8\xff", "JPEG"),
+    (b"\x89PNG\r\n\x1a\n", "PNG"),
+    (b"BM", "BMP"),
+    (b"II*\x00", "TIFF"),
+    (b"MM\x00*", "TIFF"),
+)
+
 GRAIN_TABLE_HEADER = (
     "candidate_id,measurement_status,major_axis_px,minor_axis_px,aspect_ratio,"
     "area_px,perimeter_px,measurement_review_required,is_statistical_outlier"
@@ -85,6 +93,29 @@ class AnalysisService:
     def get_summary(self, batch_id: str) -> Optional[BatchSummary]:
         return self.registry.get(batch_id)
 
+    def batch_detail(self, batch_id: str) -> Dict[str, Any]:
+        """Everything the detail page needs, read straight from the batch dir."""
+        manifest = self.store.load_manifest(batch_id)
+        summary = self.get_summary(batch_id)
+        export = self.store.load_export_json(batch_id)
+        factor = calibration_factor(manifest)
+        return {
+            "batch_id": batch_id,
+            "findings": self.findings(batch_id),
+            "grains": self.grain_table(batch_id),
+            "measurement_unit": "mm" if factor else "px",
+            "pixels_per_mm": round(factor, 6) if factor else None,
+            "summary": summary.to_dict() if summary else None,
+            "manifest": manifest,
+            "governance": manifest.get("governance_statuses", {}),
+            "candidate_counts": manifest.get("candidate_counts", {}),
+            "population_statistics": manifest.get("population_statistics", {}),
+            "export": export,
+            "artifacts": self.list_artifacts(batch_id),
+            "warnings": manifest.get("warnings", []),
+            "errors": manifest.get("errors", []),
+        }
+
     def findings(self, batch_id: str) -> Optional[Dict[str, Any]]:
         """Load the persisted findings package, if the batch has one."""
         path = self.store.artifact_path(batch_id, FINDINGS_JSON)
@@ -113,7 +144,7 @@ class AnalysisService:
             factor = None
         unit = "mm" if factor else "px"
 
-        per_grain_images = self.findings(batch_id).get("per_grain_images", {}) if factor else {}
+        per_grain_images = (self.findings(batch_id) or {}).get("per_grain_images", {})
 
         variety_by_id: Dict[str, Dict[str, str]] = {}
         variety_path = self.store.artifact_path(
@@ -328,6 +359,40 @@ class AnalysisService:
             "manifest": manifest,
             "findings": findings,
         }
+
+    def analyze_upload(
+        self,
+        file_storage: Any,
+        reference_diameter_mm: Optional[float] = None,
+        batch_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Validate and persist an uploaded photograph, then analyse it."""
+        filename = getattr(file_storage, "filename", "") or "upload"
+        suffix = Path(filename).suffix.lower()
+        if suffix not in ALLOWED_EXTENSIONS:
+            raise AnalysisServiceError(
+                f"Unsupported upload type '{suffix or 'unknown'}'. "
+                f"Supported: {', '.join(sorted(ALLOWED_EXTENSIONS))}"
+            )
+
+        data = file_storage.read()
+        if not data:
+            raise AnalysisServiceError("The uploaded file is empty.")
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise AnalysisServiceError(
+                f"Upload exceeds the {MAX_UPLOAD_BYTES // (1024 * 1024)} MiB limit."
+            )
+        if not any(data.startswith(magic) for magic, _ in _IMAGE_MAGIC):
+            raise AnalysisServiceError(
+                "The uploaded file is not a recognised JPEG/PNG/BMP/TIFF image."
+            )
+
+        stored = self.store.store_upload(filename, data)
+        return self.analyze(
+            image_path=stored,
+            reference_diameter_mm=reference_diameter_mm,
+            batch_id=batch_id or f"BATCH_{Path(filename).stem}",
+        )
 
     # --------------------------------------------------------------- variety
     @property

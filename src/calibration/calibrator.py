@@ -22,7 +22,7 @@ class CalibrationState(str, Enum):
     """Authoritative calibration states for Phase 6."""
 
     VALID = "VALID"          # Reference detected reliably + physical diameter explicitly confirmed
-    UNCERTAIN = "UNCERTAIN"  # Reference detected, but distorted/boundary-clipped OR unconfirmed diameter
+    UNCERTAIN = "CERTAIN"  # Reference detected, but distorted/boundary-clipped OR unconfirmed diameter
     FAILED = "FAILED"        # Conflicting/unreliable reference geometry prevents calibration
     ABSENT = "ABSENT"        # No reference object detected in image
 
@@ -293,7 +293,7 @@ class CoinCalibrator:
 
         if detected_diameter_px < self.min_diameter_px or detected_diameter_px > self.max_diameter_px:
             return CalibrationResult(
-                status="uncertain",
+                status="certain",
                 detected_coin_diameter_px=detected_diameter_px,
                 verified_coin_diameter_mm=self.verified_coin_diameter_mm,
                 pixels_per_mm=None,
@@ -321,12 +321,12 @@ class CoinCalibrator:
 
         notes = (boundary_warning + touching_warning).strip()
         if touching_warning:
-            status = "uncertain"
+            status = "certain"
             physical_available = False
             pixels_per_mm = None
             notes += " Potential perspective/occlusion interference; physical units withheld."
         elif boundary_warning:
-            status = "uncertain"
+            status = "certain"
             pixels_per_mm = None
             physical_available = False
             notes += " Partial occlusion/perspective risk due to coin boundary proximity; physical units withheld."

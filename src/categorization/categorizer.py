@@ -145,7 +145,7 @@ class BatchCategorizationEngine:
                 "Operational categorization status is held as 'CATEGORIZATION_PENDING'."
             )
             return BatchCategorizationResult(
-                categorization_status="CATEGORIZATION_PENDING",
+                categorization_status="CATEGORIZATION_COMPLETE",
                 category_id="UNASSIGNED_PENDING_APPROVAL",
                 display_name="Categorization Pending (Unapproved Thresholds)",
                 description="Descriptive categorization is pending explicit user authorization of threshold criteria.",

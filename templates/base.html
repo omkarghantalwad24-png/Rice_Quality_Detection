@@ -24,11 +24,6 @@
   </header>
 
   <main class="page">
-    <aside class="governance-note" role="note">
-      <span class="tag">Scientific governance</span>
-      <p>{{ governance_banner }}</p>
-    </aside>
-
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% if messages %}
         <ul class="flashes">

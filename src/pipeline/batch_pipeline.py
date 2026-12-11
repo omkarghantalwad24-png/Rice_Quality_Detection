@@ -32,7 +32,7 @@ from src.pipeline.adapters import (
     records_to_annotation_info,
     records_to_inspector_data,
 )
-from src.segmentation.multi_grain_segmenter import MultiGrainSegmenter
+from src.segmentation.multi_grain_segmenter import MultiGrainSegmenter, SegmentationResult
 from src.morphology.extractor import IndividualGrainMorphologyExtractor
 from src.calibration.calibrator import StrictCalibrator
 from src.statistics.batch_stats import BatchLengthStatsEngine
@@ -213,12 +213,82 @@ class BatchAnalysisPipeline:
         with open(input_dir / "input_metadata.json", "w", encoding="utf-8") as f:
             json.dump(input_meta, f, indent=2)
 
+    def _illumination_flattened_segmentation(
+        self, image: np.ndarray, primary_result: SegmentationResult
+    ) -> SegmentationResult:
+        """Fallback segmentation for unevenly lit or shadowed photographs.
+
+        When strong illumination gradients cause global Otsu thresholding to merge
+        background regions into giant components (0 accepted grains), subtract a
+        morphological-opening background estimate while preserving any coin
+        detection from the primary pass.
+        """
+        h, w = image.shape[:2]
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        ksize = max(51, int(round(min(h, w) * 0.07)) | 1)
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ksize, ksize))
+        background = cv2.morphologyEx(gray, cv2.MORPH_OPEN, kernel)
+        flattened = cv2.subtract(gray, background)
+        flattened_bgr = cv2.cvtColor(flattened, cv2.COLOR_GRAY2BGR)
+
+        if primary_result.coin_detected and primary_result.coin_info is not None:
+            cx, cy, radius = primary_result.coin_info
+            margin = float(
+                self.segmenter.config.get("calibration", {}).get(
+                    "coin_mask_margin_factor", 1.15
+                )
+            )
+            cv2.circle(
+                flattened_bgr,
+                (int(cx), int(cy)),
+                int(round(radius * margin)),
+                (0, 0, 0),
+                -1,
+            )
+
+        fallback_result = self.segmenter.segment(flattened_bgr)
+        coin_detected = primary_result.coin_detected or fallback_result.coin_detected
+        coin_info = (
+            primary_result.coin_info
+            if primary_result.coin_detected
+            else fallback_result.coin_info
+        )
+        coin_circ = (
+            primary_result.coin_circularity
+            if primary_result.coin_detected
+            else fallback_result.coin_circularity
+        )
+        fallback_result.coin_detected = coin_detected
+        fallback_result.coin_info = coin_info
+        fallback_result.coin_circularity = coin_circ
+        fallback_result.image_path = primary_result.image_path
+        fallback_result.overlay_image = self.segmenter._render_overlay(
+            image, fallback_result.candidates, coin_info, coin_circ
+        )
+        return fallback_result
+
     def _stage_2_segmentation(self, context: BatchContext) -> None:
         """Execute Phase 6.1 color segmentation and coin masking."""
         if context.raw_image is None:
             raise StageExecutionError("Raw image is missing from context", stage_name="segmentation")
 
         seg_result = self.segmenter.segment(context.raw_image)
+        if len(seg_result.accepted_grains) == 0:
+            fallback_result = self._illumination_flattened_segmentation(
+                context.raw_image, seg_result
+            )
+            if len(fallback_result.accepted_grains) > 0:
+                seg_result = fallback_result
+                context.record_stage(
+                    StageResult(
+                        stage_name="stage_2_segmentation",
+                        warnings=[
+                            "Primary global thresholding detected 0 accepted grains due to "
+                            "uneven illumination; illumination-flattened fallback succeeded."
+                        ],
+                    )
+                )
+
         context.segmentation_result = seg_result
         context.accepted_candidates = seg_result.accepted_grains
         context.rejected_candidates = seg_result.rejected_candidates
